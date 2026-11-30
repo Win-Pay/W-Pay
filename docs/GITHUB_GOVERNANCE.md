@@ -63,6 +63,14 @@ gates on `main`. If the owner later enables a working dependency graph for pnpm,
 the original action can be restored; until then this is the supported
 alternative rather than a skipped or silently green check.
 
+### Dependency review validation
+
+The workflow is exercised by pull requests, not pushes. The validation run for
+the change that introduced it is recorded in
+[FINAL-ENGINEERING-REPORT.md](FINAL-ENGINEERING-REPORT.md) section 14.1. A
+missing scan result fails the job, so a green `Dependency review` check means
+both revisions were scanned and the diff was compared.
+
 ## Action pinning
 
 Third-party actions are referenced by immutable commit SHA with the original tag
