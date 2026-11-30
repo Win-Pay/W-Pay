@@ -811,7 +811,20 @@ recorded evidence.
 - The job keeps the check name `Dependency review`. If a scan fails to complete,
   the upstream workflow verifies that no results file was written and fails
   rather than reporting a clean diff, so a broken scan cannot pass silently.
-- PR validation evidence is recorded in section 14.1 once the run completes.
+
+### 14.1 Validation runs (2026-11-30)
+
+- Push `55bf153` (main): CI run
+  [46420410204](https://github.com/Win-Pay/W-Pay/actions/runs/46420410204) and
+  Security run [46420410164](https://github.com/Win-Pay/W-Pay/actions/runs/46420410164)
+  succeeded with the 157-test contract suite.
+- PR [#6](https://github.com/Win-Pay/W-Pay/pull/6) exercised the new dependency
+  review job. Run
+  [46420474061](https://github.com/Win-Pay/W-Pay/actions/runs/46420474061)
+  completed the base scan, head scan, scan-completion check, reporter, JSON
+  artifact upload and SARIF upload to code scanning. All 15 checks on the PR
+  completed successfully, including `Dependency review / osv-scan`; the job is
+  PR-only by design and does not appear on pushes.
 
 ### Contract regression tests
 
