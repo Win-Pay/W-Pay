@@ -163,6 +163,20 @@ on commit `89aa100` (2026-11-22).
     advisory is re-checked on every SDK bump. It affects host-side cryptographic
     operations, not contract logic authored here, but it is not currently
     fixable without an upstream update.
+18. **Rust advisory (transitive, AVX-512 only).** `cargo audit` also reports
+    RUSTSEC-2026-0620 (scalar-multiplication bug in the AVX-512 backend of
+    `curve25519-dalek` 4.1.3 and 5.0.0), reached through
+    `soroban-env-host` 29.0.1 → `ed25519-dalek` 2.2.0 and directly. The
+    advisory applies only when the AVX-512 backend is explicitly enabled
+    (`--cfg curve25519_dalek_backend="avx512"`, `target_feature=+avx512ifma`, or
+    `-C target-cpu=native` on rustc ≥ 1.89, with an AVX-512 CPU). Contracts
+    build for `wasm32v1-none`, and the host test/tooling build uses stable
+    Rust with the default serial/AVX2 backend, so the affected backend is not
+    compiled. The fix (`>=5.1.0`) cannot be selected today: `ed25519-dalek`
+    2.x requires `curve25519-dalek ^4` and has no 4.x patch, and SDK 30.0.1
+    still depends on `ed25519-dalek ^2.0.0`. CI pins an explicit ignore like
+    RUSTSEC-2026-0387, and this must be re-checked when the Soroban SDK adopts
+    a patched `ed25519-dalek`/`curve25519-dalek`.
 
 ## Verified properties
 
@@ -215,9 +229,10 @@ on commit `89aa100` (2026-11-22).
   database and the hosted API still returns `404` for the automation route.
 - `pnpm audit --prod --audit-level=high` reports no known production
   vulnerabilities after the zod 4 upgrade and transitive overrides.
-- `cargo audit` reports one transitive advisory (RUSTSEC-2026-0387) with no
-  compatible fixed release in the current Soroban SDK; it is ignored explicitly
-  in CI rather than hidden.
+- `cargo audit` reports two transitive advisories (RUSTSEC-2026-0387 and the
+  AVX-512-only RUSTSEC-2026-0620) with no compatible fixed release in the
+  current Soroban SDK; both are ignored explicitly in CI rather than hidden
+  and are documented in findings 17 and 18.
 - Contract WASM hashes match the 16 deployed Testnet contracts (16/16).
 - Kubernetes manifests pass kubeconform; Helm lint/template pass; Prometheus and
   Alertmanager configurations validate.
@@ -355,9 +370,10 @@ mechanism. Do not describe this as a complete upgrade system.
 - Backup: encrypted local restore drill matched 21 public tables and eight
   migrations; no production backup exists.
 - CI: run 45074675192 (CI) and 45074675203 (Security) are green on `89aa100`.
-- Dependency audit: no known production advisories (`pnpm audit`); one
-  transitive Rust advisory, RUSTSEC-2026-0387, with no compatible fix in the
-  current Soroban SDK (see finding 17).
+- Dependency audit: no known production advisories (`pnpm audit`); two
+  transitive Rust advisories, RUSTSEC-2026-0387 and the AVX-512-only
+  RUSTSEC-2026-0620, with no compatible fix in the current Soroban SDK (see
+  findings 17 and 18).
 
 ### Known risks and questions for the auditor
 
@@ -381,8 +397,8 @@ mechanism. Do not describe this as a complete upgrade system.
    rotation, rate limiting, webhook SSRF guard and admin audit logging.
 9. **Operational readiness.** Hosted migration 0008, API redeploy, production
    backup, PITR, RPC failover and real-wallet E2E are not yet verified.
-10. **Dependency advisories.** Confirm the RUSTSEC-2026-0387 risk and the
-    upstream fix plan.
+10. **Dependency advisories.** Confirm the RUSTSEC-2026-0387 and
+    RUSTSEC-2026-0620 risk assessments and the upstream fix plan.
 
 ### Remediation backlog before mainnet
 

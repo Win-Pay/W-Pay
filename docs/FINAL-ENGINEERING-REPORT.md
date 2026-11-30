@@ -632,6 +632,31 @@ migration, backup or Testnet transaction was performed, so none is claimed.
   the merchant selector has an accessible label, the landing preview is marked
   `EXAMPLE`, and the admin contract hint no longer claims a fake total.
 
+### Dependency advisory triage (2026-11-30)
+
+The first CI run on the pushed commit (`d59913e`, run 46403565296) failed only
+the `Rust dependency audit` job: a vulnerability advisory published on
+2026-11-29, after SDK 29.0.1 was released, flags `curve25519-dalek` 4.1.3 and
+5.0.0 (RUSTSEC-2026-0620, scalar-multiplication bug in the AVX-512 backend).
+The Security workflow on the same commit (run 46403565481) passed.
+
+- The advisory affects only the **explicitly opt-in** AVX-512 backend
+  (`--cfg curve25519_dalek_backend="avx512"`, `target_feature=+avx512ifma`, or
+  `-C target-cpu=native` on rustc ≥ 1.89 with an AVX-512 CPU). Contracts build
+  for `wasm32v1-none`, and the host test/tooling build uses stable Rust with
+  the default serial/AVX2 backend, so the affected backend is not compiled.
+- No compatible fix can be selected yet: the patch is `>=5.1.0`, but
+  `ed25519-dalek` 2.x requires `curve25519-dalek ^4` and has no 4.x release
+  with the fix, and the newest Soroban host (30.0.1, 2026-11-18) still requires
+  `ed25519-dalek ^2.0.0`. Upgrading the whole SDK stack was not done in this
+  pass because it would change contract artifacts and Testnet compatibility
+  without fixing the advisory.
+- CI now ignores RUSTSEC-2026-0620 explicitly, exactly as it already does for
+  RUSTSEC-2026-0387, and `docs/AUDIT.md` finding 18 records the reasoning and
+  the SDK-bump trigger. The 11 unmaintained/unsound warnings (chrono, paste,
+  nine heapless advisories) are already allowed warnings and do not fail the
+  job.
+
 ### Verification (2026-11-30, local checkout)
 
 | Check | Command | Result |
@@ -653,16 +678,16 @@ migration, backup or Testnet transaction was performed, so none is claimed.
 | Restore drill | `db-restore-drill.sh <backup>.gpg` | scratch restore, all 21 public tables plus `_prisma_migrations` matched, 8 applied migrations, drill passed |
 
 Not run in this environment: the opt-in real-Freighter suite (needs the
-unpacked extension and live Testnet stack), hosted CI for these uncommitted
-changes, hosted Vercel deployment/migration, and the production backup workflow
-(its `production` secrets are owner-only). Issue #1 and #3 remain closed on the
-evidence recorded above and in sections 8–10. Issues #2 and #4 remain blocked
-on owner credentials/permissions.
+unpacked extension and live Testnet stack), hosted CI beyond the advisory-triage
+follow-up, hosted Vercel deployment/migration, and the production backup
+workflow (its `production` secrets are owner-only). Issue #1 and #3 remain
+closed on the evidence recorded above and in sections 8–10. Issues #2 and #4
+remain blocked on owner credentials/permissions.
 
 ### Readiness estimates (updated)
 
 | Dimension | Estimate | Reasoning |
 | --- | --- | --- |
-| Drips Wave automated review readiness | **88%** | Local build/typecheck/lint/tests, contract clippy/fmt/WASM, 9 browser tests, audit and secret scan are green, and the highest-severity backend/indexer/contract defects found in this audit are fixed with regression tests. Gap: current changes are uncommitted and have no CI run yet; production backup and hosted deployment remain blocked |
-| Human review readiness | **77%** | Net-refund semantics, invoice/payment authorization, indexer replay/concurrency and checkout retry behaviour are now explained and tested, and documentation is updated. Gaps: no independent audit, no multisig ceremony, no production evidence, and the current change set has not been pushed for review |
+| Drips Wave automated review readiness | **88%** | Local build/typecheck/lint/tests, contract clippy/fmt/WASM, 9 browser tests, audit and secret scan are green, and the highest-severity backend/indexer/contract defects found in this audit are fixed with regression tests. Gap: the advisory triage needs a green CI run; production backup and hosted deployment remain blocked |
+| Human review readiness | **77%** | Net-refund semantics, invoice/payment authorization, indexer replay/concurrency and checkout retry behaviour are now explained and tested, and documentation is updated. Gaps: no independent audit, no multisig ceremony, no production evidence, and the advisory triage is pending hosted CI |
 | Production deployment readiness | **38%** | The code defects are materially reduced, but production migration, backup, key custody, monitoring/PITR and an independent audit remain outstanding |
