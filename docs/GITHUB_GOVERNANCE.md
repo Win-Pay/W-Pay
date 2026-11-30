@@ -7,9 +7,9 @@ and the exact owner steps. It does not claim that protections are enabled.
 
 | Control | Status | Evidence |
 | --- | --- | --- |
-| CI on `main` | PASS | CI run 46410992127 and Security run 46410992116 succeeded on `43349d1` (2026-11-30), the first run with every action pinned to a commit SHA; earlier green runs 46406023991/46406023987 on `70bacfe` |
+| CI on `main` | PASS | CI run 46420410204 and Security run 46420410164 succeeded on `55bf153` (2026-11-30), including the 157-test contract suite; earlier green runs 46410992127/46410992116 on `43349d1` |
 | Workflow action pinning | PASS | Every `uses:` in `.github/workflows` resolves to a 40-character commit SHA (checked 2026-11-30). `.github/dependabot.yml` opens one grouped `github-actions` update PR weekly so pins do not age silently |
-| Dependency review | **Configured (OSV-Scanner)** | `actions/dependency-review-action` cannot run because the dependency graph has no manifests for this pnpm workspace (see below). The job now calls the pinned `google/osv-scanner-action` v2.7.1 PR workflow (`32d3cd4`), which scans `pnpm-lock.yaml` and `packages/contracts/Cargo.lock` on both the base and head revisions and fails only on vulnerabilities introduced by the pull request |
+| Dependency review | PASS (PR [#6](https://github.com/Win-Pay/W-Pay/pull/6)) | `actions/dependency-review-action` cannot run because the dependency graph has no manifests for this pnpm workspace (see below). The job calls the pinned `google/osv-scanner-action` v2.7.1 PR workflow (`32d3cd4`), which scanned `pnpm-lock.yaml` and `packages/contracts/Cargo.lock` on both the base and head revisions and uploaded SARIF in run [46420474061](https://github.com/Win-Pay/W-Pay/actions/runs/46420474061) |
 | CodeQL, Trivy, Gitleaks, dependency audit | Configured | `.github/workflows/security.yml`; green in run 46406023987 |
 | Branch protection on `main` | **BLOCKED** | `GET /repos/Win-Pay/W-Pay/branches/main/protection` returns `403 Resource not accessible by integration` with the current token (rechecked 2026-11-30) |
 | Force-push / deletion protection | **NOT VERIFIED** | Requires the same branch-protection API/UI access |
@@ -62,6 +62,18 @@ silently unscanned. The push-time `Dependency audit`
 gates on `main`. If the owner later enables a working dependency graph for pnpm,
 the original action can be restored; until then this is the supported
 alternative rather than a skipped or silently green check.
+
+### Dependency review validation
+
+The workflow is exercised by pull requests, not pushes. PR
+[#6](https://github.com/Win-Pay/W-Pay/pull/6) ran it on the change that
+introduced it: run
+[46420474061](https://github.com/Win-Pay/W-Pay/actions/runs/46420474061)
+completed both base and head scans, ran the reporter, and uploaded the SARIF
+file to code scanning. All 15 checks on that PR completed successfully,
+including `Dependency review / osv-scan`. The job fails when a scan does not
+produce results, so a green `Dependency review` check means both revisions were
+scanned and compared.
 
 ## Action pinning
 

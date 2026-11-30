@@ -318,16 +318,15 @@ keyless OIDC, then verifies signatures before Helm upgrade.
 - Long-running incident drills and chaos scenarios; backup/restore and encrypted
   backup round-trips are automated, but failover RTO/RPO is not measured.
 
-The latest recorded remote green run is code commit `43349d1` (2026-11-30):
-CI run 46410992127 and Security run 46410992116 succeeded, including the Soroban
-`clippy -D warnings` gate, the then-current 142 Rust tests, both resource
-benchmarks, the WASM build, TypeScript workspace, browser wallet flow,
-indexer/API container builds, k6 load test, CodeQL, Trivy, Gitleaks and the
-dependency audit. All 11 check runs completed and none was skipped on push. That
-run was the first with every workflow action pinned to a commit SHA. The current
-tree adds 15 contract regression tests (157 total) and replaces the blocked
-dependency-review action with the pinned OSV-Scanner PR workflow, so the next
-recorded run supersedes the counts above. Dependency review still runs only on
-pull requests; the workflow is exercised by PR rather than appearing as a
-skipped push check. Image signing runs in the deploy workflow and was not
-executed.
+The latest recorded remote green run is code commit `55bf153` (2026-11-30):
+CI run 46420410204 and Security run 46420410164 succeeded, including the Soroban
+`clippy -D warnings` gate, 157 Rust tests, both resource benchmarks, the WASM
+build, TypeScript workspace, browser wallet flow, indexer/API container builds,
+k6 load test, CodeQL, Trivy, Gitleaks and the dependency audit. All push checks
+completed and none was skipped. Dependency review is PR-only: the pinned
+OSV-Scanner workflow ran on PR
+[#6](https://github.com/Win-Pay/W-Pay/pull/6) (run
+[46420474061](https://github.com/Win-Pay/W-Pay/actions/runs/46420474061)),
+scanning `pnpm-lock.yaml` and `packages/contracts/Cargo.lock` on both revisions
+and uploading SARIF; all 15 PR checks passed. Image signing runs in the deploy
+workflow and was not executed.
