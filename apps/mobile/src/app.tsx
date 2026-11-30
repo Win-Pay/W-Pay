@@ -8,6 +8,8 @@ const viteEnv = (import.meta as unknown as { env?: Record<string, string | undef
 const resolved = resolveApiBaseUrl(viteEnv?.VITE_API_URL, "VITE_API_URL");
 
 const api = new WPayApi({ baseUrl: resolved.url });
+const checkoutBase =
+  viteEnv?.VITE_CHECKOUT_URL?.replace(/\/+$/, "") ?? "https://wpay-web.vercel.app";
 
 export function App(): React.ReactElement {
   const [number, setNumber] = useState("");
@@ -37,7 +39,7 @@ export function App(): React.ReactElement {
 
   async function copyLink(): Promise<void> {
     if (!invoice) return;
-    const url = `${window.location.origin}${window.location.pathname}#${invoice.number}`;
+    const url = `${checkoutBase}/?invoice=${encodeURIComponent(invoice.number)}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);

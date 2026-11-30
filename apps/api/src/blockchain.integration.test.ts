@@ -435,6 +435,12 @@ describe.skipIf(!hasDatabase)("API on-chain write path", () => {
       expect(intent.body.xdr).toBe("AAAA-prepared");
       expect(intent.body.paymentId).toBeTruthy();
       created.payments.push(intent.body.paymentId);
+      const pending = await prisma.payment.findUniqueOrThrow({
+        where: { id: intent.body.paymentId },
+      });
+      expect(pending.status).toBe("PENDING");
+      expect(pending.token).toBe(token);
+      expect(pending.amount).toBe(5000n);
 
       const txHash = "4".repeat(64);
       stubPayment({
@@ -626,8 +632,19 @@ describe.skipIf(!hasDatabase)("API on-chain write path", () => {
         `/refunds/${refundId}/approve-transaction`,
         { method: "POST", token: walletToken },
       );
-      expect(stranger.status).toBe(409);
-      expect(stranger.body.message).toContain("only the settlement wallet");
+      expect(stranger.status).toBe(403);
+      expect(stranger.body.message).toContain("merchant access denied");
+    });
+
+    it("refuses refunds above the merchant's net proceeds", async () => {
+      const response = await json<{ message: string }>(baseUrl, "/refunds", {
+        method: "POST",
+        token: walletToken,
+        // The 3000 payment carries a 75 unit fee, so settlement received 2925.
+        body: { paymentId: walletPaymentId, amount: "2926", reason: "fee refund" },
+      });
+      expect(response.status).toBe(400);
+      expect(response.body.message).toContain("net proceeds");
     });
 
     it("only lets the payer build a refund request", async () => {
@@ -744,7 +761,7 @@ describe.skipIf(!hasDatabase)("API on-chain write path", () => {
       expect(rejected.status).toBe(409);
     });
 
-    it("refuses approval from a wallet that is not the settlement wallet", async () => {
+    it("refuses approval from a wallet that is not the merchant", async () => {
       const request = await json<{ id: string }>(baseUrl, "/refunds", {
         method: "POST",
         token: walletToken,
@@ -758,8 +775,8 @@ describe.skipIf(!hasDatabase)("API on-chain write path", () => {
         `/refunds/${request.body.id}/approve`,
         { method: "POST", token: walletToken },
       );
-      expect(response.status).toBe(409);
-      expect(response.body.message).toContain("only the settlement wallet");
+      expect(response.status).toBe(403);
+      expect(response.body.message).toContain("merchant access denied");
     });
 
     it("rejects a pending refund with a reason", async () => {

@@ -20,8 +20,10 @@
 //!   source of truth. Both dependencies are set once by an admin.
 //! * Refunds are recorded by an `Operator` (in practice the `RefundManager`
 //!   contract). The router tracks cumulative refunds and never records more
-//!   than the original amount; the token movement itself happens in
-//!   `RefundManager`, which is the funds-holding component for refunds.
+//!   than the merchant's net proceeds: the fee was forwarded to the treasury,
+//!   so the merchant's settlement address cannot fund a refund of it. The token
+//!   movement itself happens in `RefundManager`, which is the funds-holding
+//!   component for refunds.
 //! * The router holds no balance between transactions, so it has no treasury
 //!   risk of its own.
 
@@ -155,6 +157,8 @@ impl PaymentRouter {
 
     /// Records a refund against a payment. Operator only (the `RefundManager`
     /// contract holds that role in production). Returns the new refunded total.
+    /// Cumulative refunds are bounded by `net`, the amount the merchant actually
+    /// received, because that is the balance refunds are paid from.
     pub fn record_refund(
         env: Env,
         caller: Address,
@@ -166,12 +170,12 @@ impl PaymentRouter {
         validation::require_positive(amount)?;
 
         let mut payment = Self::get_payment(env.clone(), payment_id)?;
-        let refundable = payment.amount - payment.refunded;
+        let refundable = payment.net - payment.refunded;
         if amount > refundable {
             return Err(Error::LimitExceeded);
         }
         payment.refunded += amount;
-        payment.status = if payment.refunded == payment.amount {
+        payment.status = if payment.refunded == payment.net {
             PaymentStatus::Refunded
         } else {
             PaymentStatus::PartiallyRefunded

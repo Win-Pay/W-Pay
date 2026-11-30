@@ -8,6 +8,8 @@ export interface DecodedEvent {
   kind: string;
   topics: unknown[];
   data: unknown;
+  /** Ledger close time from RPC, used to enforce invoice expiry. */
+  ledgerClosedAt?: string;
 }
 
 export interface RawEvent {
@@ -17,6 +19,7 @@ export interface RawEvent {
   topics: xdr.ScVal[];
   value: xdr.ScVal;
   pagingToken?: string;
+  ledgerClosedAt?: string;
 }
 
 export function decodeEvent(raw: {
@@ -25,6 +28,7 @@ export function decodeEvent(raw: {
   txHash: string;
   topics: xdr.ScVal[];
   value: xdr.ScVal;
+  ledgerClosedAt?: string;
 }): DecodedEvent {
   const decodedTopics = raw.topics.map((topic) => {
     try {
@@ -46,6 +50,7 @@ export function decodeEvent(raw: {
     kind: typeof decodedTopics[0] === "string" ? decodedTopics[0] : "unknown",
     topics: decodedTopics.slice(1),
     data,
+    ...(raw.ledgerClosedAt ? { ledgerClosedAt: raw.ledgerClosedAt } : {}),
   };
 }
 
@@ -104,6 +109,7 @@ export type Projection =
       fee?: string;
       txHash: string;
       ledger: number;
+      eventTime?: string;
     }
   | {
       type: "payment.refunded";
@@ -293,6 +299,7 @@ export function planEvent(contractName: ContractName, event: DecodedEvent): Proj
           fee: asBigIntString(args[3]),
           txHash,
           ledger,
+          eventTime: event.ledgerClosedAt,
         };
       }
       if (event.kind === "refund") {

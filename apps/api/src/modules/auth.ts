@@ -30,6 +30,7 @@ import {
   type WalletVerifyInput,
 } from "@wpay/types";
 import { buildWalletAuthMessage } from "@wpay/shared";
+import { Prisma } from "@wpay/database";
 import { APP_CONFIG, type AppConfig } from "../config";
 import { PrismaService } from "../prisma.service";
 import { LoginThrottle } from "../login-throttle";
@@ -158,6 +159,11 @@ export class AuthService {
 
   async register(input: RegisterInput): Promise<IssuedSession> {
     const email = input.email.toLowerCase();
+    if (email.endsWith("@wpay.local")) {
+      // Wallet sign-in owns this synthetic domain; allowing registration would
+      // let anyone pre-empt another wallet's account.
+      throw new UnauthorizedException("email domain is reserved");
+    }
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) throw new UnauthorizedException("email already registered");
     const passwordHash = await bcrypt.hash(input.password, 12);
@@ -328,16 +334,33 @@ export class AuthService {
     const existing = await this.prisma.user.findUnique({
       where: { stellarAddress: input.address },
     });
-    const user =
-      existing ??
-      (await this.prisma.user.create({
-        data: {
-          email: `wallet_${input.address.slice(0, 16)}@wpay.local`,
-          passwordHash: await bcrypt.hash(randomBytes(24).toString("hex"), 10),
-          stellarAddress: input.address,
-          role: "USER",
-        },
-      }));
+    let user = existing;
+    if (!user) {
+      try {
+        user = await this.prisma.user.create({
+          data: {
+            email: `wallet_${input.address.slice(0, 16)}@wpay.local`,
+            passwordHash: await bcrypt.hash(randomBytes(24).toString("hex"), 10),
+            stellarAddress: input.address,
+            role: "USER",
+          },
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+          // A concurrent first login may have created the wallet account.
+          user = await this.prisma.user.findUnique({
+            where: { stellarAddress: input.address },
+          });
+          if (user) {
+            // fall through to the session below
+          } else {
+            throw new UnauthorizedException("wallet identity is unavailable; try again");
+          }
+        } else {
+          throw error;
+        }
+      }
+    }
     if (this.config.adminAddresses.includes(input.address) && user.role !== "ADMIN") {
       await this.prisma.user.update({ where: { id: user.id }, data: { role: "ADMIN" } });
       user.role = "ADMIN";

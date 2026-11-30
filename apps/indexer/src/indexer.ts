@@ -83,6 +83,26 @@ export interface ConsistencyReport {
 }
 
 /**
+ * Unmatched projections are retried until this many attempts, after which they
+ * stay visible in the consistency report but stop consuming retry slots.
+ */
+export const MAX_RETRY_ATTEMPTS = 20;
+
+/** True only for the IndexedEvent unique index, not unrelated P2002 conflicts. */
+export function isDuplicateEventError(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") {
+    return false;
+  }
+  const target = error.meta?.target;
+  const fields = Array.isArray(target)
+    ? target.map(String)
+    : typeof target === "string"
+      ? target.split(/[,\s]+/)
+      : [];
+  return ["contractId", "txHash", "eventIndex"].every((field) => fields.includes(field));
+}
+
+/**
  * Ingests Soroban contract events into Postgres.
  *
  * Each event is persisted and projected inside one transaction, so a crash can
@@ -126,8 +146,14 @@ export class Indexer {
    */
   async retryFailures(limit = 50): Promise<RetryResult> {
     const rows = await this.prisma.indexerFailure.findMany({
-      where: { resolvedAt: null, projection: { not: Prisma.DbNull } },
-      orderBy: { createdAt: "asc" },
+      where: {
+        resolvedAt: null,
+        projection: { not: Prisma.DbNull },
+        attempts: { lt: MAX_RETRY_ATTEMPTS },
+      },
+      // Rotate by last attempt so a permanently failing older row cannot
+      // monopolise every retry batch and starve newer failures.
+      orderBy: { updatedAt: "asc" },
       take: limit,
     });
     let resolved = 0;
@@ -210,6 +236,7 @@ export class Indexer {
         topics: event.topic,
         value: event.value,
         pagingToken: event.id,
+        ledgerClosedAt: event.ledgerClosedAt,
       };
       const decoded = decodeEvent(raw);
       const malformed = decoded.kind === "unknown" || decoded.data === null;
@@ -276,10 +303,13 @@ export class Indexer {
           failed += 1;
         }
       } catch (error) {
-        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        if (isDuplicateEventError(error)) {
           skipped += 1;
           continue;
         }
+        // Domain unique conflicts (for example a txHash already linked to a
+        // different payment) must stop the pass so the checkpoint is not
+        // advanced past an event that was never applied.
         throw error;
       }
       lastLedger = Math.max(lastLedger, event.ledger);
@@ -378,11 +408,29 @@ export class Indexer {
   ): Promise<ReplayResult> {
     const contractId = this.options.contracts[name];
     if (!contractId) throw new Error(`contract ${name} is not configured`);
-    const reset = await this.resetCheckpoint(name, options.fromLedger);
+    // An explicit fromLedger rewinds the cursor. Without one, continue from the
+    // persisted checkpoint: the first call starts at startLedger, later calls
+    // resume where the previous bounded page left off instead of restarting.
+    let fromLedger: number;
+    const existing = await this.prisma.indexerCheckpoint.findUnique({
+      where: { contractId },
+    });
+    if (options.fromLedger !== undefined) {
+      const target = Math.max(0, Math.floor(options.fromLedger));
+      if (!existing || existing.lastLedger !== target || existing.cursor !== null) {
+        fromLedger = (await this.resetCheckpoint(name, target)).lastLedger;
+      } else {
+        fromLedger = target;
+      }
+    } else if (!existing) {
+      fromLedger = (await this.resetCheckpoint(name)).lastLedger;
+    } else {
+      fromLedger = existing.lastLedger;
+    }
     const maxPages = Math.min(Math.max(Math.floor(options.maxPages ?? 10), 1), 100);
     const totals = { fetched: 0, inserted: 0, skipped: 0, applied: 0, failed: 0 };
     let pages = 0;
-    let lastLedger = reset.lastLedger;
+    let lastLedger = fromLedger;
     let done = false;
     while (pages < maxPages) {
       const result = await this.ingestContract(name, contractId);
@@ -399,11 +447,11 @@ export class Indexer {
       }
     }
     this.log(
-      `${contractId}: replay from ${reset.lastLedger} pages=${pages} fetched=${totals.fetched} inserted=${totals.inserted} skipped=${totals.skipped}`,
+      `${contractId}: replay from ${fromLedger} pages=${pages} fetched=${totals.fetched} inserted=${totals.inserted} skipped=${totals.skipped}`,
     );
     return {
       contractId,
-      fromLedger: reset.lastLedger,
+      fromLedger,
       pages,
       ...totals,
       lastLedger,
@@ -499,8 +547,19 @@ export class Indexer {
 
   /** Compares indexed totals with the operational ledger for one merchant. */
   async reconcile(merchantId: string): Promise<ReconcileResult> {
+    const merchant = await this.prisma.merchant.findUnique({
+      where: { id: merchantId },
+      select: { registryId: true },
+    });
     const [indexedEvents, settledPayments, linkedPayments, pendingPayments] = await Promise.all([
-      this.prisma.indexedEvent.count({ where: { kind: "payment" } }),
+      merchant?.registryId
+        ? this.prisma.indexedEvent.count({
+            where: {
+              kind: "payment",
+              payload: { path: ["data", "1"], equals: merchant.registryId.toString() },
+            },
+          })
+        : Promise.resolve(0),
       this.prisma.payment.count({ where: { merchantId, status: "SETTLED" } }),
       this.prisma.payment.count({
         where: { merchantId, contractPaymentId: { not: null } },
@@ -543,6 +602,7 @@ async function applyPaymentSettled(
   const merchant = p.contractMerchantId
     ? await tx.merchant.findFirst({ where: { registryId: BigInt(p.contractMerchantId) } })
     : null;
+  if (p.contractMerchantId && !merchant) return false;
 
   let payment = await tx.payment.findFirst({
     where: { OR: [{ contractPaymentId }, { txHash: p.txHash }] },
@@ -566,8 +626,10 @@ async function applyPaymentSettled(
   if (payment.amount !== amount) return false;
   if (p.payer && payment.payerAddress !== p.payer) return false;
 
-  // A settled payment must never be re-pointed at a different transaction.
-  if (payment.status === "SETTLED") return false;
+  // A settled payment must never be re-pointed at a different transaction, but
+  // replaying the same settle event is an idempotent no-op rather than a
+  // permanent dead-letter failure.
+  if (payment.status === "SETTLED") return payment.txHash === p.txHash;
 
   const alreadyLinked = await tx.payment.findUnique({ where: { contractPaymentId } });
   if (alreadyLinked && alreadyLinked.id !== payment.id) return false;
@@ -589,12 +651,32 @@ async function applyPaymentSettled(
     },
   });
 
+  // The event carries no token, so invoice ownership is checked against the
+  // local payment row. This prevents a merchant-chosen memo from settling
+  // another merchant's public invoice.
+  const eventTime =
+    p.eventTime && !Number.isNaN(Date.parse(p.eventTime)) ? new Date(p.eventTime) : null;
+  const invoiceEligibility = eventTime
+    ? {
+        OR: [
+          { status: "OPEN" as const },
+          { status: "EXPIRED" as const, dueAt: { gte: eventTime } },
+        ],
+      }
+    : { status: "OPEN" as const };
   if (payment.memo) {
     await tx.invoice.updateMany({
-      where: { number: payment.memo, paymentId: null },
+      where: {
+        number: payment.memo,
+        merchantId: payment.merchantId,
+        token: payment.token,
+        amount,
+        paymentId: null,
+        ...invoiceEligibility,
+      },
       data: {
         status: "PAID",
-        paidAt: new Date(),
+        paidAt: eventTime ?? new Date(),
         paymentId: payment.id,
         contractPaymentId,
         txHash: p.txHash,
@@ -602,10 +684,17 @@ async function applyPaymentSettled(
     });
   }
   await tx.invoice.updateMany({
-    where: { contractPaymentId, paymentId: null },
+    where: {
+      contractPaymentId,
+      merchantId: payment.merchantId,
+      token: payment.token,
+      amount,
+      paymentId: null,
+      ...invoiceEligibility,
+    },
     data: {
       status: "PAID",
-      paidAt: new Date(),
+      paidAt: eventTime ?? new Date(),
       paymentId: payment.id,
       txHash: p.txHash,
     },
@@ -634,7 +723,7 @@ export async function applyProjection(
         where: { id: payment.id },
         data: {
           refunded,
-          status: refunded >= payment.amount ? "REFUNDED" : "PARTIALLY_REFUNDED",
+          status: refunded >= payment.net ? "REFUNDED" : "PARTIALLY_REFUNDED",
         },
       });
       return true;

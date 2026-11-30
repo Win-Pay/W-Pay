@@ -11,17 +11,30 @@ import {
   Account,
   Contract,
   Keypair,
+  Operation,
   StrKey,
   TransactionBuilder,
   nativeToScVal,
   rpc,
 } from "@stellar/stellar-sdk";
 import { randomBytes } from "node:crypto";
+import { BadRequestException } from "@nestjs/common";
 import type { AppConfig } from "./config";
 import { SorobanService } from "./soroban.service";
 
 const contractId = StrKey.encodeContract(randomBytes(32));
 const address = Keypair.random().publicKey();
+
+function envelope(): string {
+  return new TransactionBuilder(new Account(address, "1"), {
+    fee: "100",
+    networkPassphrase: "Test SDF Network ; September 2015",
+  })
+    .addOperation(Operation.bumpSequence({ bumpTo: "2" }))
+    .setTimeout(30)
+    .build()
+    .toXDR();
+}
 
 function config(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -172,6 +185,8 @@ describe("SorobanService", () => {
         status: rpc.Api.GetTransactionStatus.SUCCESS,
         ledger: 42,
         envelopeXdr: transaction.toXDR(),
+        // Stellar RPC sends this as a Unix-seconds string, not ISO 8601.
+        createdAt: "1752721821",
       });
       gateway.server.getEvents.mockResolvedValue({
         events: [
@@ -201,6 +216,7 @@ describe("SorobanService", () => {
         amount,
         fee,
         memo: "order-7",
+        createdAt: new Date(1752721821_000),
       });
 
       await expect(
@@ -252,7 +268,7 @@ describe("SorobanService", () => {
     });
 
     it("maps a successful submission to a ledger-confirmed status", async () => {
-      const result = await service.submit("signed-xdr");
+      const result = await service.submit(envelope());
       expect(result).toEqual({
         hash: "deadbeef",
         status: "SUCCESS",
@@ -267,14 +283,14 @@ describe("SorobanService", () => {
         ledger: 42,
         returnValue: { paymentId: 3n, nested: [7n] },
       });
-      const result = await service.submit("signed-xdr");
+      const result = await service.submit(envelope());
       expect(result.returnValue).toEqual({ paymentId: "3", nested: ["7"] });
       expect(() => JSON.stringify(result)).not.toThrow();
     });
 
     it("reports a failed submission without a return value", async () => {
       gateway.awaitTransaction.mockResolvedValueOnce({ status: "FAILED" });
-      const result = await service.submit("signed-xdr");
+      const result = await service.submit(envelope());
       expect(result.status).toBe("FAILED");
       expect(result.returnValue).toBeUndefined();
       expect(result.ledger).toBeUndefined();
@@ -282,7 +298,12 @@ describe("SorobanService", () => {
 
     it("reports an unfound transaction honestly", async () => {
       gateway.awaitTransaction.mockResolvedValueOnce({ status: "NOT_FOUND" });
-      await expect(service.submit("signed-xdr")).resolves.toMatchObject({ status: "NOT_FOUND" });
+      await expect(service.submit(envelope())).resolves.toMatchObject({ status: "NOT_FOUND" });
+    });
+
+    it("rejects a submission that is not a transaction envelope", async () => {
+      await expect(service.submit("signed-xdr")).rejects.toBeInstanceOf(BadRequestException);
+      expect(gateway.submit).not.toHaveBeenCalled();
     });
   });
 

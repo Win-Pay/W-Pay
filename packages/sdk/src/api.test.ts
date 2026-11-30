@@ -21,6 +21,16 @@ function client(handler: (url: string, init?: RequestInit) => Response | Promise
 }
 
 describe("WPayApi", () => {
+  it("does not call fetch when the caller's signal is already aborted", async () => {
+    const { api, fetchImpl } = client(() => jsonResponse({ ok: true }));
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      api.http.request("GET", "/v1/payments", undefined, { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("creates a payment with an idempotency key", async () => {
     const { api, fetchImpl } = client(() =>
       jsonResponse({

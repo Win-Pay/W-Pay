@@ -81,8 +81,29 @@ export interface RedisLike {
   del?(key: string): Promise<unknown>;
   connect?(): Promise<unknown>;
   quit?(): Promise<unknown>;
+  /** Forcefully closes the socket; also aborts an in-flight reconnect. */
+  disconnect?(): Promise<unknown>;
   isOpen?: boolean;
+  /** True only when the socket is connected and ready to run commands. */
+  isReady?: boolean;
   on?(event: string, listener: (...args: unknown[]) => void): unknown;
+}
+
+/**
+ * Closes a client that may be queued behind a dead socket. A graceful `QUIT`
+ * can wait for a reconnect that never happens, so the socket is dropped first.
+ */
+export async function closeRedisClient(client: RedisLike): Promise<void> {
+  try {
+    await client.disconnect?.();
+  } catch {
+    // Already closed.
+  }
+  try {
+    await client.quit?.();
+  } catch {
+    // QUIT on a closed client rejects; the socket is already gone.
+  }
 }
 
 const SCRIPT = `
@@ -101,6 +122,12 @@ return {count, ttl}
 const PREFIX = "wpay:ratelimit:";
 /** How long to keep serving from memory after a Redis failure before retrying. */
 const RETRY_AFTER_MS = 30_000;
+/**
+ * Upper bound on one connect attempt. node-redis retries indefinitely by
+ * default, so without this a Redis outage would hang every rate-limited request
+ * instead of degrading to the in-process fallback.
+ */
+const CONNECT_TIMEOUT_MS = 1_000;
 
 export class RedisRateLimitStore implements RateLimitStore {
   private readonly logger = new Logger("rate-limit");
@@ -140,34 +167,67 @@ export class RedisRateLimitStore implements RateLimitStore {
   }
 
   async reset(key: string): Promise<void> {
-    try {
-      await this.ensureConnected();
-      await this.client.del?.(`${PREFIX}${key}`);
-    } catch {
-      // A missed reset only delays the next clean window; the fallback below
-      // still clears any locally tracked state.
+    if (Date.now() >= this.degradedUntil) {
+      try {
+        await this.ensureConnected();
+        await this.client.del?.(`${PREFIX}${key}`);
+      } catch {
+        // A missed reset only delays the next clean window; the fallback below
+        // still clears any locally tracked state.
+      }
     }
     await this.fallback.reset(key);
   }
 
+  /**
+   * node-redis reports `isOpen` while the socket is still connecting or
+   * reconnecting, and queues commands until it is ready. Treat only `isReady`
+   * as usable and bound each attempt, so an unreachable Redis degrades instead
+   * of hanging every rate-limited request.
+   */
   private async ensureConnected(): Promise<void> {
-    if (this.client.isOpen === true) return;
+    if (this.isReady()) return;
     this.ready ??= (async () => {
       await this.client.connect?.();
     })();
-    await this.ready;
-    // A failed connection attempt must be retried on the next request.
-    if (this.client.isOpen === false) this.ready = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.ready,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("redis connect timed out")), CONNECT_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (error) {
+      // Forget the attempt so a later request can retry the connection.
+      if (!this.isReady()) this.ready = null;
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (!this.isReady()) this.ready = null;
+  }
+
+  /**
+   * Read through a method so TypeScript cannot carry an earlier narrowing of
+   * `client.isReady` across the await points above.
+   */
+  private isReady(): boolean {
+    return this.client.isReady === true;
   }
 
   private degrade(reason: string): void {
+    const alreadyDegraded = Date.now() < this.degradedUntil;
     this.degradedUntil = Date.now() + RETRY_AFTER_MS;
+    // node-redis emits an error per reconnect attempt; log once per outage.
+    if (alreadyDegraded) return;
     this.logger.warn(`redis rate-limit store unavailable, using in-process fallback: ${reason}`);
     this.onDegrade?.(reason);
   }
 
   async close(): Promise<void> {
-    await this.client.quit?.().catch?.(() => undefined);
+    await closeRedisClient(this.client);
   }
 }
 
@@ -180,9 +240,15 @@ export function createRedisClient(url: string): RedisLike {
   // Required lazily: the driver is only loaded when REDIS_URL is set.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { createClient } = require("redis") as {
-    createClient: (options: { url: string }) => RedisLike;
+    createClient: (options: { url: string; disableOfflineQueue: boolean }) => RedisLike;
   };
-  return createClient({ url });
+  // Without this, commands issued while the socket is reconnecting queue until
+  // it returns, which would block requests during a Redis outage.
+  const client = createClient({ url, disableOfflineQueue: true });
+  // node-redis emits connection errors; a listener keeps an outage from
+  // surfacing as an uncaught exception. The rate-limit store adds its own.
+  client.on?.("error", () => undefined);
+  return client;
 }
 
 /** True when the process is configured to share limits through Redis. */
@@ -218,6 +284,6 @@ export async function probeRedis(
   } catch {
     return "down";
   } finally {
-    await client.quit?.().catch?.(() => undefined);
+    await closeRedisClient(client);
   }
 }

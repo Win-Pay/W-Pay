@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PublicInvoiceRecord } from "@wpay/types";
+import { transactionHashFromXdr } from "@wpay/sdk";
 import { Alert, Badge, Brand, Button, Card, Field, Input, statusTone } from "@wpay/ui";
 import {
   assertFreighterNetwork,
@@ -62,6 +63,7 @@ export default function CheckoutPage(): React.ReactElement {
     [invoice],
   );
   const paid = invoice?.status === "PAID";
+  const awaitingConfirm = Boolean(txHash) && phase === "confirming";
   const explorer = txHash ? explorerUrl(txHash, networkPassphrase) : null;
 
   async function lookupNumber(value: string): Promise<void> {
@@ -123,16 +125,40 @@ export default function CheckoutPage(): React.ReactElement {
     setError(null);
   }
 
+  async function confirmExisting(hash: string): Promise<void> {
+    if (!invoice) return;
+    setBusy(true);
+    setError(null);
+    setPhase("confirming");
+    try {
+      const confirmed = await api.invoices.confirmPayment(invoice.number, hash);
+      setInvoice({ ...invoice, ...confirmed });
+      if (confirmed.txHash) setTxHash(confirmed.txHash);
+      setPhase("confirmed");
+    } catch (cause) {
+      // The transaction is already on chain; never ask for a second signature.
+      setPhase("confirming");
+      setError(cause instanceof Error ? cause.message : "confirmation failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function pay(): Promise<void> {
     if (!invoice) return;
     if (expired) {
       setError("This invoice has passed its due date. Ask the merchant for a new invoice.");
       return;
     }
+    if (txHash && phase === "confirming") {
+      await confirmExisting(txHash);
+      return;
+    }
     setBusy(true);
     setError(null);
     setTxHash(null);
     setLedger(null);
+    let signedHash: string | null = null;
     try {
       let walletApi = walletProvider.current;
       let payer = wallet;
@@ -153,17 +179,38 @@ export default function CheckoutPage(): React.ReactElement {
         address: payer,
       });
 
+      // Derive the hash before submitting: if the submit response is lost but
+      // the transaction landed, confirmation can still target the real tx.
+      signedHash = transactionHashFromXdr(signed.signedTxXdr, intent.networkPassphrase);
+      setTxHash(signedHash);
+
       setPhase("submitting");
-      const submitted = await api.raw<{ hash: string; status: string; ledger?: number | null }>(
-        "POST",
-        "/v1/transactions/submit",
-        { xdr: signed.signedTxXdr },
-      );
+      let submitted: { hash: string; status: string; ledger?: number | null };
+      try {
+        submitted = await api.raw<{ hash: string; status: string; ledger?: number | null }>(
+          "POST",
+          "/v1/transactions/submit",
+          { xdr: signed.signedTxXdr },
+        );
+      } catch (cause) {
+        const reason = cause instanceof Error ? cause.message : "submit failed";
+        throw new Error(
+          `submission status is unknown (${reason}); the signed transaction will be checked on chain`,
+        );
+      }
       setTxHash(submitted.hash);
       setLedger(submitted.ledger ?? null);
-      if (submitted.status !== "SUCCESS") {
+      if (submitted.status === "FAILED") {
+        // The ledger rejected it, so a fresh intent is safe.
+        signedHash = null;
+        setTxHash(null);
         setPhase("idle");
-        throw new Error(`transaction ${submitted.status.toLowerCase()} (${submitted.hash})`);
+        throw new Error(`transaction failed on chain (${submitted.hash})`);
+      }
+      if (submitted.status !== "SUCCESS") {
+        throw new Error(
+          `transaction is ${submitted.status.toLowerCase()} (${submitted.hash}); retry confirmation`,
+        );
       }
 
       setPhase("confirming");
@@ -172,7 +219,7 @@ export default function CheckoutPage(): React.ReactElement {
       if (confirmed.txHash) setTxHash(confirmed.txHash);
       setPhase("confirmed");
     } catch (cause) {
-      setPhase("idle");
+      setPhase(signedHash ? "confirming" : "idle");
       setError(cause instanceof Error ? cause.message : "payment failed");
     } finally {
       setBusy(false);
@@ -243,8 +290,14 @@ export default function CheckoutPage(): React.ReactElement {
           <Alert tone="error">{error}</Alert>
           {invoice && invoice.status === "OPEN" && !expired ? (
             <div className="checkout-actions">
-              <Button variant="secondary" onClick={pay} loading={busy}>
-                Retry payment
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  txHash && phase === "confirming" ? void confirmExisting(txHash) : void pay()
+                }
+                loading={busy}
+              >
+                {txHash && phase === "confirming" ? "Retry confirmation" : "Retry payment"}
               </Button>
             </div>
           ) : null}
@@ -350,7 +403,9 @@ export default function CheckoutPage(): React.ReactElement {
               <Button
                 onClick={pay}
                 loading={busy && Boolean(invoice) && phase !== "idle"}
-                disabled={!wallet || invoice.status !== "OPEN" || expired || busy}
+                disabled={
+                  !wallet || invoice.status !== "OPEN" || expired || busy || awaitingConfirm
+                }
               >
                 Pay invoice
               </Button>

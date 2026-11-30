@@ -11,6 +11,7 @@ import {
   MemoryRateLimitStore,
   RedisRateLimitStore,
   createRedisClient,
+  probeRedis,
   redisUrlFromEnv,
   type RedisLike,
 } from "./rate-limit.store";
@@ -19,12 +20,20 @@ class FakeRedis implements RedisLike {
   readonly counts = new Map<string, number>();
   readonly expiries = new Map<string, number>();
   isOpen = true;
+  isReady = true;
   failNext = false;
   connectCalls = 0;
+  delCalls = 0;
   quitCalls = 0;
 
   async connect(): Promise<void> {
     this.connectCalls += 1;
+    this.isOpen = true;
+    this.isReady = true;
+  }
+
+  async del(): Promise<void> {
+    this.delCalls += 1;
   }
 
   async quit(): Promise<void> {
@@ -145,9 +154,47 @@ describe("RedisRateLimitStore", () => {
   it("connects once even when called concurrently", async () => {
     const redis = new FakeRedis();
     redis.isOpen = false;
+    redis.isReady = false;
     const store = new RedisRateLimitStore(redis);
     await Promise.all([store.hit("a", 60_000), store.hit("b", 60_000)]);
     expect(redis.connectCalls).toBe(1);
+  });
+
+  it("degrades instead of hanging when the connection never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      const redis = new FakeRedis();
+      redis.isOpen = false;
+      redis.isReady = false;
+      redis.connect = () => new Promise<void>(() => undefined);
+      const onDegrade = vi.fn();
+      const store = new RedisRateLimitStore(redis, onDegrade);
+      const pending = store.hit("k", 60_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const decision = await pending;
+      expect(decision.count).toBe(1);
+      expect(onDegrade).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not send a reset to a socket that is only reconnecting", async () => {
+    vi.useFakeTimers();
+    try {
+      const redis = new FakeRedis();
+      // node-redis reports isOpen while reconnecting, but commands would queue.
+      redis.isOpen = true;
+      redis.isReady = false;
+      redis.connect = () => new Promise<void>(() => undefined);
+      const store = new RedisRateLimitStore(redis);
+      const pending = store.reset("k");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await pending;
+      expect(redis.delCalls).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("closes the underlying client", async () => {
@@ -163,6 +210,14 @@ describe("createRedisClient", () => {
     const client = createRedisClient("redis://127.0.0.1:6379");
     // No socket is opened by construction; quit() would throw on a closed client.
     expect(client.isOpen).toBe(false);
+  });
+});
+
+describe("probeRedis", () => {
+  it("reports down and returns promptly when nothing is listening", async () => {
+    const started = Date.now();
+    await expect(probeRedis("redis://127.0.0.1:1", 200)).resolves.toBe("down");
+    expect(Date.now() - started).toBeLessThan(3_000);
   });
 });
 

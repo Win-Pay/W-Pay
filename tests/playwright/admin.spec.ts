@@ -89,7 +89,7 @@ test("signs in, shows health and exposes indexer failures to the operator", asyn
   await expect(page.getByText("Indexed Store")).toBeVisible();
   await expect(page.getByText("ok", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Indexer", exact: true }).click();
+  await page.getByRole("tab", { name: "Indexer", exact: true }).click();
   await expect(page.getByText("Unresolved failures")).toBeVisible();
   await expect(page.getByText("5698164")).toBeVisible();
   await expect(page.getByText(/could not match a unique local record/)).toBeVisible();

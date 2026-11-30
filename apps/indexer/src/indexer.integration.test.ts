@@ -128,8 +128,54 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
     expect(paid.paymentId).toBe(payment.id);
     expect(paid.contractPaymentId?.toString()).toBe(projection.contractPaymentId);
 
-    // Replaying the same event must not "re-settle" or re-link anything.
-    expect(await apply(projection)).toBe(false);
+    // Replaying the same event is an idempotent no-op, not a permanent failure.
+    // The projection reports success so the dead-letter queue stays empty.
+    expect(await apply(projection)).toBe(true);
+  });
+
+  it("does not let a payment memo settle another merchant's invoice", async () => {
+    const victim = await merchant(baseRegistry + 21n, "victim");
+    const attacker = await merchant(baseRegistry + 31n, "attacker");
+    const payer = address();
+    const invoice = await prisma.invoice.create({
+      data: {
+        number: `${run}-victim-invoice`,
+        merchantId: victim.id,
+        token: "native",
+        amount: 50_000n,
+        dueAt: new Date(Date.now() + 86_400_000),
+      },
+    });
+    created.invoices.push(invoice.id);
+    const payment = await prisma.payment.create({
+      data: {
+        merchantId: attacker.id,
+        payerAddress: payer,
+        token: "native",
+        amount: 1n,
+        fee: 0n,
+        net: 1n,
+        memo: invoice.number,
+      },
+    });
+    created.payments.push(payment.id);
+
+    expect(
+      await apply({
+        type: "payment.settled",
+        contractPaymentId: `${baseRegistry + 31n}1`,
+        contractMerchantId: (baseRegistry + 31n).toString(),
+        payer,
+        amount: "1",
+        fee: "0",
+        txHash: "b".repeat(64),
+        ledger: 501,
+      }),
+    ).toBe(true);
+
+    const untouched = await prisma.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
+    expect(untouched.status).toBe("OPEN");
+    expect(untouched.paymentId).toBeNull();
   });
 
   it("refuses to settle when the on-chain amount does not match", async () => {
@@ -223,7 +269,7 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
         paymentId: payment.id,
         merchantId: m.id,
         payerAddress: payer,
-        amount: 500n,
+        amount: 488n,
         reason: "test",
       },
     });
@@ -234,7 +280,7 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
         type: "refund.requested",
         contractRefundId: `${baseRegistry + 41n}`,
         contractPaymentId: payment.contractPaymentId!.toString(),
-        amount: "500",
+        amount: "488",
         txHash: "e".repeat(64),
         ledger: 510,
       }),
@@ -248,7 +294,7 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
         type: "refund.approved",
         contractRefundId: `${baseRegistry + 41n}`,
         settlement: payer,
-        amount: "500",
+        amount: "488",
         txHash: "f".repeat(64),
         ledger: 511,
       }),
@@ -261,13 +307,13 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
       await apply({
         type: "payment.refunded",
         contractPaymentId: payment.contractPaymentId!.toString(),
-        refunded: "500",
+        refunded: "488",
         txHash: "f".repeat(64),
         ledger: 511,
       }),
     ).toBe(true);
     const refunded = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
-    expect(refunded.refunded).toBe(500n);
+    expect(refunded.refunded).toBe(488n);
     expect(refunded.status).toBe("REFUNDED");
   });
 
@@ -576,7 +622,7 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
         amount: 500n,
         fee: 12n,
         net: 488n,
-        refunded: 500n,
+        refunded: 488n,
         status: "REFUNDED",
         contractPaymentId: baseRegistry + 122n,
         txHash: "2".repeat(64),
@@ -606,7 +652,7 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
       }),
     ).toBe(true);
     expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).refunded).toBe(
-      500n,
+      488n,
     );
     expect(
       await apply({
@@ -856,6 +902,80 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
       where: { contractId },
     });
     expect(checkpoint.cursor).toBe("fresh-cursor");
+  });
+
+  it("counts only the requested merchant's indexed payment events", async () => {
+    const a = await merchant(baseRegistry + 201n, "recount-a");
+    const b = await merchant(baseRegistry + 202n, "recount-b");
+    const contractId = `C_RECON_${run}`;
+    created.checkpoints.push(contractId);
+    for (const [merchantRow, index] of [
+      [a, 0],
+      [b, 1],
+      [a, 2],
+    ] as const) {
+      await prisma.indexedEvent.create({
+        data: {
+          contractId,
+          ledger: 900 + index,
+          txHash: randomBytes(32).toString("hex"),
+          eventIndex: `${contractId}:${index}`,
+          kind: "payment",
+          payload: {
+            contractId,
+            kind: "payment",
+            topics: [`${baseRegistry + 201n}${index}`],
+            data: [address(), merchantRow.registryId!.toString(), "100", "2"],
+            txHash: randomBytes(32).toString("hex"),
+            ledger: 900 + index,
+          },
+        },
+      });
+    }
+
+    const indexer = new Indexer(prisma, {
+      rpcUrl: "http://127.0.0.1:1",
+      contracts: {},
+      startLedger: 1,
+      batchSize: 10,
+    });
+    const report = await indexer.reconcile(a.id);
+    expect(report.indexedEvents).toBe(2);
+    expect(report.settledPayments).toBe(0);
+    expect(report.linkedPayments).toBe(0);
+    expect(report.pendingPayments).toBe(0);
+  });
+
+  it("continues a bounded replay from the advanced cursor", async () => {
+    const contractId = StrKey.encodeContract(randomBytes(32));
+    created.checkpoints.push(contractId);
+    const event = {
+      id: "continue-event-1",
+      ledger: 204,
+      txHash: "9".repeat(64),
+      topic: [],
+      value: nativeToScVal(1n),
+    };
+    const getEvents = vi
+      .fn()
+      .mockResolvedValueOnce({ events: [event], cursor: "continue-cursor", latestLedger: 205 })
+      .mockResolvedValueOnce({ events: [], cursor: "continue-cursor-2", latestLedger: 206 });
+    const indexer = new Indexer(prisma, {
+      rpcUrl: "http://127.0.0.1:1",
+      contracts: { paymentRouter: contractId },
+      startLedger: 100,
+      batchSize: 10,
+      logger: () => undefined,
+    });
+    Object.assign(indexer as unknown as { server: unknown }, { server: { getEvents } });
+
+    await indexer.replay("paymentRouter", { maxPages: 1 });
+    const second = await indexer.replay("paymentRouter", { maxPages: 1 });
+
+    expect(getEvents.mock.calls[0]?.[0]).toMatchObject({ startLedger: 100 });
+    expect(getEvents.mock.calls[1]?.[0]).toMatchObject({ cursor: "continue-cursor" });
+    expect(getEvents.mock.calls[1]?.[0]).not.toHaveProperty("startLedger");
+    expect(second.fromLedger).toBe(205);
   });
 
   it("replays history from an earlier ledger without duplicating events", async () => {

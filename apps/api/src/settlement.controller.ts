@@ -34,7 +34,11 @@ export class SettlementAutomationController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodPipe(RunSchema)) body: { execute?: boolean; force?: boolean },
   ) {
-    if (body.execute && user.role !== "ADMIN") {
+    // Omitting `execute` inherits the configured automation mode, so an
+    // OPERATOR could otherwise trigger signed execution by sending `{}`.
+    const willExecute =
+      body.execute === true || (body.execute !== false && this.settlement.mode === "execute");
+    if (willExecute && user.role !== "ADMIN") {
       throw new ForbiddenException("only an ADMIN may trigger signed settlement execution");
     }
     return this.settlement.run(body);

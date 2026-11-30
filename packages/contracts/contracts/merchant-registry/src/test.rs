@@ -1,5 +1,5 @@
 use super::*;
-use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::{Address as _, Events as _};
 use soroban_sdk::String;
 
 fn setup() -> (Env, MerchantRegistryClient<'static>, Address) {
@@ -88,7 +88,15 @@ fn suspend_and_reactivate() {
     assert_eq!(client.get(&id).status, MerchantStatus::Suspended);
     assert_eq!(client.active_count(), 0);
 
+    // Drain earlier events: the test host only reports events from the most
+    // recent contract invocation.
+    let _ = env.events().all();
     client.reactivate(&admin, &id);
+    // The reactivation invocation must emit exactly one event (the approve
+    // topic the indexer projects to ACTIVE); otherwise the indexer keeps the
+    // merchant suspended. Read events before any other contract call resets
+    // the host's event buffer.
+    assert_eq!(env.events().all().events().len(), 1);
     assert!(client.is_active(&id));
 }
 

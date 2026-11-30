@@ -20,7 +20,7 @@ export type {
 } from "./api";
 export { ApiError, HttpClient } from "./http";
 export type { ApiClientOptions, FetchLike, RequestOptions } from "./http";
-export { SorobanGateway, scv } from "./soroban";
+export { SorobanGateway, scv, transactionHashFromXdr } from "./soroban";
 export type {
   InvocationRequest,
   SorobanGatewayConfig,

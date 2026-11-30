@@ -5,12 +5,13 @@
 //! A payer requests a refund against a routed payment; the merchant owner
 //! approves or rejects it. Approval moves the money from the merchant's current
 //! settlement address back to the payer and records the refund in
-//! `PaymentRouter`, which keeps cumulative refunds bounded by the original
-//! payment amount.
+//! `PaymentRouter`.
 //!
 //! Security assumptions:
 //! * Only the payer on the original payment may request a refund, and only up to
-//!   the unrefunded remainder.
+//!   the unrefunded part of the merchant's **net proceeds**. The platform fee
+//!   went to the treasury and is not held by the settlement address, so a refund
+//!   funded from settlement can never cover it.
 //! * Approval and rejection are authorized by the merchant's **settlement
 //!   address**, not the registry owner: that is the wallet holding the money, and
 //!   a token transfer out of it needs its own signature. A merchant whose
@@ -105,7 +106,7 @@ impl RefundManager {
         if payment.payer != payer {
             return Err(Error::Unauthorized);
         }
-        if amount > payment.amount - payment.refunded {
+        if amount > payment.net - payment.refunded {
             return Err(Error::LimitExceeded);
         }
 
@@ -158,7 +159,7 @@ impl RefundManager {
 
         let router = Self::router(env.clone())?;
         let payment: Payment = RouterClient::new(&env, &router).get_payment(&refund.payment_id);
-        if refund.amount > payment.amount - payment.refunded {
+        if refund.amount > payment.net - payment.refunded {
             // The payment was partially refunded elsewhere in the meantime.
             return Err(Error::LimitExceeded);
         }

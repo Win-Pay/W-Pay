@@ -110,8 +110,11 @@ export default function AdminDashboard(): React.ReactElement {
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingIntent | null>(null);
 
+  const isAdminRole =
+    session.user?.role === "ADMIN" || session.user?.role === "OPERATOR";
+
   const load = useCallback(async () => {
-    if (!session.token) return;
+    if (!session.token || !isAdminRole) return;
     try {
       const [healthStatus, merchantPage] = await Promise.all([
         session.api.health(),
@@ -122,13 +125,19 @@ export default function AdminDashboard(): React.ReactElement {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "failed to load admin data");
     }
-  }, [session.api, session.token]);
+  }, [isAdminRole, session.api, session.token]);
 
   useEffect(() => {
     void load();
     const timer = setInterval(() => void load(), 30_000);
     return () => clearInterval(timer);
   }, [load]);
+
+  useEffect(() => {
+    if (!session.restoring && session.token && session.user && !isAdminRole) {
+      session.logout();
+    }
+  }, [isAdminRole, session.restoring, session.token, session.user, session.logout]);
 
   if (session.configError) {
     return (
@@ -153,7 +162,7 @@ export default function AdminDashboard(): React.ReactElement {
     );
   }
 
-  if (!session.token) {
+  if (!session.token || !isAdminRole) {
     return <Login session={session} />;
   }
 
@@ -184,6 +193,14 @@ export default function AdminDashboard(): React.ReactElement {
   }
 
   async function emergency(action: "pause" | "unpause"): Promise<void> {
+    if (
+      action === "pause" &&
+      !window.confirm(
+        "Pause all contracts? New payments, settlements and refunds will be blocked until unpaused.",
+      )
+    ) {
+      return;
+    }
     try {
       const transaction = await session.api.raw<TransactionIntent>("POST", `/v1/admin/${action}`);
       queueIntent(transaction, `Emergency ${action}`);
@@ -237,7 +254,7 @@ export default function AdminDashboard(): React.ReactElement {
           <Stat
             label="Contracts configured"
             value={health ? Object.keys(health.contracts).length : 0}
-            hint="16 total"
+            hint="configured in this deployment"
           />
         </div>
 
@@ -257,10 +274,12 @@ export default function AdminDashboard(): React.ReactElement {
           </div>
         ) : null}
 
-        <div className="admin-tabs">
+        <div className="admin-tabs" role="tablist" aria-label="Admin sections">
           {(["merchants", "audit", "indexer", "treasury", "settlements"] as Tab[]).map((entry) => (
             <button
               key={entry}
+              role="tab"
+              aria-selected={tab === entry}
               className="admin-tab"
               data-active={tab === entry}
               onClick={() => setTab(entry)}
@@ -334,7 +353,11 @@ function Merchants({
                     <Button
                       small
                       variant="secondary"
-                      onClick={() => void onStatus(merchant.id, "suspend")}
+                      onClick={() => {
+                        if (window.confirm(`Suspend ${merchant.name}? They can no longer receive payments.`)) {
+                          void onStatus(merchant.id, "suspend");
+                        }
+                      }}
                     >
                       Suspend
                     </Button>
@@ -743,6 +766,9 @@ function SettlementsPanel({
   }
 
   async function execute(id: string): Promise<void> {
+    if (!window.confirm("Execute this settlement window? Funds will move on-chain.")) {
+      return;
+    }
     try {
       const result = await api.raw<{ intent: TransactionIntent | null }>(
         "POST",
@@ -759,6 +785,9 @@ function SettlementsPanel({
   }
 
   async function cancel(id: string): Promise<void> {
+    if (!window.confirm("Cancel this settlement window? It will no longer be executable.")) {
+      return;
+    }
     try {
       const result = await api.raw<{ intent: TransactionIntent | null }>(
         "POST",

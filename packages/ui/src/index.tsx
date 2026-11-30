@@ -107,9 +107,15 @@ export function Select(props: {
   value: string;
   onChange: (value: string) => void;
   options: Array<{ value: string; label: string }>;
+  ariaLabel?: string;
 }): ReactNode {
   return (
-    <select className="wp-select" value={props.value} onChange={(event) => props.onChange(event.target.value)}>
+    <select
+      className="wp-select"
+      value={props.value}
+      aria-label={props.ariaLabel}
+      onChange={(event) => props.onChange(event.target.value)}
+    >
       {props.options.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}
@@ -145,7 +151,15 @@ export function Alert(props: { children: ReactNode; tone?: "info" | "error" | "s
   const classes = ["wp-alert"];
   if (props.tone === "error") classes.push("wp-alert-error");
   if (props.tone === "success") classes.push("wp-alert-success");
-  return <div className={classes.join(" ")}>{props.children}</div>;
+  return (
+    <div
+      className={classes.join(" ")}
+      role={props.tone === "error" ? "alert" : "status"}
+      aria-live={props.tone === "error" ? "assertive" : "polite"}
+    >
+      {props.children}
+    </div>
+  );
 }
 
 export function Stat(props: { label: string; value: ReactNode; hint?: string }): ReactNode {

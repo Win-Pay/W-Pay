@@ -129,7 +129,9 @@ export class SettlementAutomationService {
 
   async run(options: { force?: boolean; execute?: boolean; now?: Date } = {}): Promise<RunSummary> {
     const now = options.now ?? new Date();
-    const mode = options.execute && this.settings.mode === "execute" ? "execute" : this.settings.mode;
+    // `execute: false` is an explicit dry run even when automation is set to
+    // execute; omitting the flag inherits the configured mode.
+    const mode = options.execute === false ? "prepare" : this.settings.mode;
     if (this.settings.mode === "off" && !options.force) {
       return {
         mode,

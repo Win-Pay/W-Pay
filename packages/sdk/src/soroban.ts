@@ -139,6 +139,11 @@ export class SorobanGateway {
   }
 }
 
+/** Computes the network transaction hash for a signed envelope. */
+export function transactionHashFromXdr(signedXdr: string, networkPassphrase: string): string {
+  return TransactionBuilder.fromXDR(signedXdr, networkPassphrase).hash().toString("hex");
+}
+
 /** ScVal constructors, kept in one place so argument types stay consistent. */
 export const scv = {
   address: (value: string): xdr.ScVal => new Address(value).toScVal(),

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, Logger } from "@nestjs/common";
 import { Address, Transaction, TransactionBuilder, rpc, scValToNative } from "@stellar/stellar-sdk";
 import { SorobanGateway, calls, keypairSigner, type WalletSigner } from "@wpay/sdk";
 import type { TransactionIntent } from "@wpay/types";
@@ -15,12 +15,34 @@ export interface VerifiedPayment {
   amount: bigint;
   fee: bigint;
   memo: string;
+  /** Ledger close time reported by RPC; used to enforce invoice expiry. */
+  createdAt: Date | null;
 }
 
 function toBigInt(value: unknown): bigint | null {
   if (typeof value === "bigint") return value;
   if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value);
   if (typeof value === "string" && /^\d+$/.test(value)) return BigInt(value);
+  return null;
+}
+
+/**
+ * Stellar RPC reports `createdAt` as a Unix-seconds string (e.g. "1752721821"),
+ * despite the SDK typing it as a number. Accept both plus ISO 8601 so a schema
+ * change cannot silently disable ledger-time expiry.
+ */
+function toRpcDate(value: unknown): Date | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return new Date(value * 1000);
+  }
+  if (typeof value === "string") {
+    if (/^\d+$/.test(value)) {
+      const seconds = Number(value);
+      return Number.isSafeInteger(seconds) ? new Date(seconds * 1000) : null;
+    }
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : new Date(parsed);
+  }
   return null;
 }
 
@@ -401,6 +423,7 @@ export class SorobanService {
     const response = await this.gateway.server.getTransaction(txHash);
     if (response.status !== rpc.Api.GetTransactionStatus.SUCCESS) return null;
     if (!("envelopeXdr" in response) || !response.envelopeXdr) return null;
+    const createdAt = toRpcDate(response.createdAt);
 
     const transaction = TransactionBuilder.fromXDR(
       response.envelopeXdr,
@@ -499,6 +522,7 @@ export class SorobanService {
       amount,
       fee,
       memo: memoArg,
+      createdAt,
     };
   }
 
@@ -509,6 +533,11 @@ export class SorobanService {
     ledger?: number;
     returnValue?: unknown;
   }> {
+    try {
+      TransactionBuilder.fromXDR(signedXdr, this.config.network.networkPassphrase);
+    } catch {
+      throw new BadRequestException("invalid signed transaction envelope");
+    }
     const submitted = await this.gateway.submit(signedXdr);
     const outcome = await this.gateway.awaitTransaction(submitted.hash, 60_000);
     return {

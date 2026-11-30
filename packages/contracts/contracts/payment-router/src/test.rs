@@ -167,7 +167,7 @@ fn memo_length_is_bounded() {
 }
 
 #[test]
-fn refunds_accumulate_and_cannot_exceed_amount() {
+fn refunds_accumulate_up_to_net_proceeds() {
     let w = world();
     let admin = w.admin.clone();
     w.router.grant_role(&admin, &Role::Operator, &admin);
@@ -180,12 +180,14 @@ fn refunds_accumulate_and_cannot_exceed_amount() {
         &String::from_str(&w.env, ""),
     );
 
+    // The 250 bps fee is held by the treasury, so only the 9_750 net proceeds
+    // received by the merchant settlement address can be refunded.
     assert_eq!(w.router.record_refund(&admin, &id, &4_000), 4_000);
     assert_eq!(
         w.router.get_payment(&id).status,
         PaymentStatus::PartiallyRefunded
     );
-    assert_eq!(w.router.record_refund(&admin, &id, &6_000), 10_000);
+    assert_eq!(w.router.record_refund(&admin, &id, &5_750), 9_750);
     assert_eq!(w.router.get_payment(&id).status, PaymentStatus::Refunded);
     assert_eq!(
         w.router.try_record_refund(&admin, &id, &1),

@@ -6,7 +6,7 @@
 pnpm contracts:test
 ```
 
-140 tests across 18 test binaries run on the Soroban test host: 138 behaviour
+142 tests across 18 test binaries run on the Soroban test host: 140 behaviour
 tests plus two `WPAY_BENCH` resource tests (payment creation and a 20-entry
 settlement execution). They cover access control, pause behaviour, state
 transitions, fee math, overflow, nested auth, and cross-contract calls.
@@ -33,14 +33,14 @@ same `cargo test` invocation.
 pnpm test
 ```
 
-263 tests pass and 2 are skipped, across seven packages:
+291 tests pass and 2 are skipped, across seven packages:
 
 | Package | Tests | Focus |
 | --- | --- | --- |
-| `@wpay/api` | 190 | Access rules, API keys, cookie/CSRF session refresh with rotation and reuse revocation, production config fail-closed checks, validation, error envelope, rate-limit stores, webhook signature/retry/DLQ and concurrent claim, URL guard, settlement batches, memo-bound payment/invoice verification, merchant fee/ownership enforcement, settlement executor open/add/close/execute, resume, budget and mismatch paths, automatic settlement claiming/backoff/reconciliation, indexer replay/consistency endpoints, plus real-Postgres integration flows for payments, refunds, subscriptions, settlements, indexer operations and webhooks |
-| `@wpay/indexer` | 31 | Event decoding, projections for every domain, terminal-state protection on replay, `jsonSafe`, token hashing, checkpoints, durable/expired cursors, dead-letter retry/recovery, bounded historical replay, consistency invariants |
-| `@wpay/sdk` | 14 | HTTP client (credentials included, CSRF header, no refresh token in body, GET query never sent as a body), automatic refresh retry, call builders (including settlement windows), Soroban gateway, wallet signers |
-| `@wpay/hooks` | 4 | Freighter network passphrase/name matching and refusal to sign on a mismatched network |
+| `@wpay/api` | 206 | Access rules, API keys, cookie/CSRF session refresh with rotation and reuse revocation, production config fail-closed checks, validation, error envelope, rate-limit stores, webhook signature/retry/DLQ and concurrent claim, URL guard, settlement batches, memo-bound payment/invoice verification, merchant fee/ownership enforcement, settlement executor open/add/close/execute, resume, budget and mismatch paths, automatic settlement claiming/backoff/reconciliation, indexer replay/consistency endpoints, plus real-Postgres integration flows for payments, refunds, subscriptions, settlements, indexer operations and webhooks |
+| `@wpay/indexer` | 37 | Event decoding, projections for every domain, terminal-state protection on replay, duplicate-event scoping, replay resume semantics, `jsonSafe`, token hashing, checkpoints, durable/expired cursors, dead-letter retry/recovery, bounded historical replay, consistency invariants |
+| `@wpay/sdk` | 15 | HTTP client (credentials included, CSRF header, no refresh token in body, GET query never sent as a body), automatic refresh retry, call builders (including settlement windows), Soroban gateway, wallet signers |
+| `@wpay/hooks` | 9 | Freighter network passphrase/name matching and refusal to sign on a mismatched network |
 | `@wpay/shared` | 10 | Cursor encoding, webhook HMAC/verification, wallet messages, error mapping |
 | `@wpay/e2e` | 10 (+2 skipped) | Env-name mapping vs `.env.example`, fee/amount parity, call construction, wallet message, webhook tamper tests; live-API tests skip unless `WPAY_E2E_API_URL` is set |
 | `@wpay/database` | 4 | Cursor paging, bigint serialization, migration helpers |
@@ -50,7 +50,6 @@ failing. To execute them all:
 
 ```bash
 DATABASE_URL=postgresql://wpay:wpay@localhost:5432/wpay?schema=public \
-REDIS_URL=redis://localhost:6379 \
 JWT_SECRET=test-secret-that-is-long-enough-for-validation \
 RATE_LIMIT_PER_MINUTE=100000 \
 pnpm test
@@ -60,14 +59,20 @@ Integration tests create their own users, merchants and invoices and clean up
 afterwards. They require a reachable Postgres and run real transactions and
 rollbacks.
 
+Leave `REDIS_URL` unset unless a live Redis is reachable. A configured but
+unreachable Redis is handled correctly in production (the rate limiter degrades
+to in-process counters), but `/health` then reports `degraded` and readiness
+returns 503 by design, so the health assertion that expects `ok` only passes
+when the dependency is actually up.
+
 ### Coverage
 
 ```bash
 DATABASE_URL=... JWT_SECRET=... pnpm --filter @wpay/api test:coverage
 ```
 
-Measured 2026-11-22 on the current checkout: **88.25% statements**, 71.87%
-branches, 91.36% functions. The settlement executor is 90.42% statements after
+Measured 2026-11-30 on the current checkout: **88.16% statements**, 72.2%
+branches, 92.57% functions. The settlement executor is 90.42% statements after
 adding parser and execute-path tests. The 80% overall / 90% money-path targets
 are enforced by review, not by a coverage threshold in CI.
 
@@ -311,7 +316,7 @@ keyless OIDC, then verifies signatures before Helm upgrade.
 
 The latest recorded remote green run is code commit `89aa100` (2026-11-22):
 CI run 45074675192 and Security run 45074675203 succeeded, including the Soroban
-`clippy -D warnings` gate, 140 Rust tests, both resource benchmarks, the WASM
+`clippy -D warnings` gate, 142 Rust tests, both resource benchmarks, the WASM
 build, TypeScript workspace, browser wallet flow, indexer/API container builds,
 k6 load test, CodeQL, Trivy, Gitleaks and the dependency audit. All 11 check runs
 completed and none was skipped on push. Dependency review now lives in

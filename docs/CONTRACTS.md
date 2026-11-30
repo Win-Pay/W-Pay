@@ -36,8 +36,9 @@ merchant id, a valid settlement address and a fee at or below the cap.
 
 **Payment**: `PENDING → SETTLED` or `PENDING → FAILED`, plus `REFUNDED`
 (partial refunds tracked with a refunded amount). A payment can only be created
-for an active merchant; refunds cannot exceed the gross or the remaining
-refundable amount.
+for an active merchant; refunds cannot exceed the merchant's net proceeds or the
+remaining refundable amount. The platform fee is held by the treasury and is not
+refundable through the settlement-funded refund flow.
 
 **Escrow**: `FUNDED → RELEASED` or `FUNDED → REFUNDED`; `FUNDED → DISPUTED →
 RELEASED/REFUNDED`. Only the payer may open a dispute; the operator resolves it.
@@ -78,7 +79,7 @@ payloads contain ids, amounts, status discriminants and addresses — no secrets
 
 ## Testing
 
-- `cargo test` runs 140 tests across 18 binaries (138 behaviour + 2 resource benchmarks), including nested-auth refund
+- `cargo test` runs 142 tests across 18 binaries (140 behaviour + 2 resource benchmarks), including nested-auth refund
   flows, cross-contract registry/fee lookups, paused-contract rejection, overflow
   handling, and invalid state transitions.
 - Snapshot tests record ledger/auth state for key scenarios under

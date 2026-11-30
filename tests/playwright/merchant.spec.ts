@@ -87,7 +87,7 @@ test("signs in and shows only API-backed merchant data", async ({ page }) => {
   await expect(page.getByText("Gross volume (30d)")).toBeVisible();
   await expect(page.getByText("2.5", { exact: true }).first()).toBeVisible();
 
-  await page.getByRole("button", { name: "Payments", exact: true }).click();
+  await page.getByRole("tab", { name: "Payments", exact: true }).click();
   await expect(page.getByText("0.0625", { exact: true })).toBeVisible();
   await expect(page.getByText("SETTLED", { exact: true })).toBeVisible();
 });

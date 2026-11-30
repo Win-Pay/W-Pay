@@ -123,10 +123,12 @@ export class AuthGuard implements CanActivate {
         scopedMerchantId: record.merchantId,
         viaApiKey: true,
       };
-      void this.prisma.apiKey.update({
-        where: { id: record.id },
-        data: { lastUsedAt: new Date() },
-      });
+      void this.prisma.apiKey
+        .update({
+          where: { id: record.id },
+          data: { lastUsedAt: new Date() },
+        })
+        .catch(() => undefined);
       return true;
     }
 

@@ -549,3 +549,120 @@ could never read that secret. Both are fixed.
 | Drips Wave automated review readiness | **88%** | Green CI/Security, 278 TypeScript tests, 9 URL regression tests, 140 Rust tests, 9 browser tests and real Freighter evidence. Gaps: production backup and hosted deployment blocked; one transitive Rust advisory |
 | Human review readiness | **75%** | Architecture, threat model, audit hand-off, real-wallet and settlement evidence are documented, and the backup failure has a tested fix. Gaps: no independent audit, multisig ceremony, production backup or hosted deployment |
 | Production deployment readiness | **38%** | The backup path is now correct and locally proven, but production credentials, hosted migration/API, PITR, audit and key custody remain outstanding |
+
+## 12. Update — 2026-11-30 security, verification and frontend pass
+
+This pass audited the backend, indexer, contracts, SDK and all four frontends
+against the brief, then fixed the defects it found. No hosted deployment,
+migration, backup or Testnet transaction was performed, so none is claimed.
+
+### Contract fixes
+
+- `RefundManager` capped requests and approvals at the merchant's **net**
+  proceeds (`payment.net - payment.refunded`) instead of the gross amount. The
+  platform fee is routed to the treasury, so gross-cap refunds could not be
+  funded from merchant settlement.
+- `PaymentRouter.record_refund` now reports `Refunded` only when cumulative
+  refunds equal net proceeds, otherwise `PartiallyRefunded`.
+- `MerchantRegistry.reactivate` emits the `approve` event so the indexer
+  projects a reactivated merchant back to `ACTIVE`.
+- Tests added: `cannot_refund_the_platform_fee`,
+  `full_net_proceeds_can_be_refunded`, updated cumulative router test, and an
+  event assertion for reactivation. `docs/CONTRACTS.md` documents the net cap.
+- **Not deployed:** the Testnet PaymentRouter, RefundManager and MerchantRegistry
+  still run their pre-fix WASM. The 2026-11-30 rebuild hashes differ from
+  `deployments/testnet.json`, and no deployment transaction was sent. The owner
+  must upload and upgrade (or redeploy) these three contracts before the
+  on-chain fixes are live; earlier Testnet evidence does not cover them.
+
+### API and indexer fixes
+
+- Payment verification returns the ledger `createdAt`; invoice confirmation and
+  expiry use ledger time, so an on-time payment confirmed late is still valid
+  and a payment created after `dueAt` is not.
+- Invoice confirmation is conditional on `OPEN`, checks merchant/token/amount/
+  memo consistency, treats the same transaction idempotently and conflicts on a
+  different one. Cancellation is conditional on `OPEN`. Expired invoices are
+  marked lazily and by the maintenance sweep.
+- Invoice linking on payments is scoped to the merchant, token, amount and
+  payment time; a payment memo can no longer settle another merchant's invoice.
+  Failed payment-intent creation deletes its PENDING row.
+- Refund approval enforces merchant access before the settlement-wallet check.
+  Settlement execution is admin-only and an explicit `execute:false` stays a
+  dry run even in execute mode. API-key settlement reads are merchant-scoped.
+- Wallet registration catches the unique-address race and re-fetches instead of
+  returning 500 or pre-empting an account; reserved internal emails are rejected.
+  API-key last-used updates cannot crash the process.
+- Indexer: duplicate-event detection is limited to the `(contractId, txHash,
+  eventIndex)` unique target, so other domain conflicts no longer advance the
+  checkpoint; settled projections are idempotent for the same transaction;
+  retries stop after 20 attempts and are ordered by age; replay without
+  `fromLedger` continues from the checkpoint; reconciliation counts indexed
+  payment events for that merchant only; refund status compares against net.
+- Stellar RPC returns `getTransaction.createdAt` as a Unix-seconds **string**
+  (for example `"1752721821"`), not ISO 8601. The previous `Date.parse` produced
+  `null`, silently disabling ledger-time invoice expiry and `paidAt`. It is now
+  parsed from epoch seconds (string or number) or ISO, with a regression test
+  that feeds the real string form.
+- The Redis rate-limit store treated node-redis `isOpen` as usable, but that
+  flag is also true while the socket is reconnecting, so commands queued
+  indefinitely and every rate-limited request hung during a Redis outage. It
+  now requires `isReady`, bounds each connect attempt at one second, disables
+  the offline queue, and skips `reset` while degraded, falling back to the
+  in-process limiter. The readiness probe disconnects before quitting so
+  `/v1/health/ready` cannot hang either. Regression tests cover a connect that
+  never settles, a `reset` against a reconnecting socket, and the probe against
+  a closed port.
+
+### Frontend fixes
+
+- Checkout derives the transaction hash before submission and, after an
+  ambiguous submission, only retries confirmation — it never asks for a second
+  signature. A real envelope is now required for submission.
+- Merchant dashboard and mobile copy an explicit checkout URL
+  (`NEXT_PUBLIC_CHECKOUT_URL` / `VITE_CHECKOUT_URL`, default
+  `https://wpay-web.vercel.app`) with `?invoice=`; the dead/wrong links are
+  gone. Env examples and `docs/ENVIRONMENT.md` document both variables.
+- Admin restores only `ADMIN`/`OPERATOR` sessions and logs out other roles.
+  Logout records a signed-out marker so a failed server revocation cannot
+  silently restore the session on reload.
+- Destructive actions (invoice cancel, refund reject, webhook/API-key removal,
+  merchant suspend, emergency pause, settlement execute/cancel) require
+  confirmation. Alerts expose `role=alert/status`, tabs expose tab semantics,
+  the merchant selector has an accessible label, the landing preview is marked
+  `EXAMPLE`, and the admin contract hint no longer claims a fake total.
+
+### Verification (2026-11-30, local checkout)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Typecheck | `pnpm typecheck` | 23/23 tasks passed |
+| Lint | `pnpm lint` | 15/15 tasks, 0 warnings/errors |
+| Build | `pnpm build` | 15/15 tasks passed |
+| TypeScript tests | `pnpm test` with local Postgres and JWT test secret | 23/23 tasks; 291 passed, 2 skipped (api 206, indexer 37, sdk 15, hooks 9, shared 10, e2e 10, database 4) |
+| Contract format | `cargo fmt --all -- --check` | clean |
+| Contract clippy | `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| Contract tests | `cargo test --workspace` | 142 passed, 0 failed across 18 suites |
+| Contract WASM | `scripts/build-contracts.sh` | 16/16 artifacts, `wasm32v1-none` |
+| API coverage | `pnpm --filter @wpay/api test:coverage` | 88.16% statements, 72.2% branches, 92.57% functions; settlement executor 90.42% |
+| Browser suite | `pnpm test:browser` | 9/9 Playwright tests passed |
+| Script tests | `pnpm test:scripts` | 9/9 passed |
+| Dependency audit | `pnpm audit --prod --audit-level=high` | no known vulnerabilities |
+| Secret scan | `gitleaks detect --config .gitleaks.toml` | 46 commits, no leaks |
+| Encrypted local backup | `db-backup.sh` against local Postgres | custom dump, AES-256, SHA-256 sidecar |
+| Restore drill | `db-restore-drill.sh <backup>.gpg` | scratch restore, all 21 public tables plus `_prisma_migrations` matched, 8 applied migrations, drill passed |
+
+Not run in this environment: the opt-in real-Freighter suite (needs the
+unpacked extension and live Testnet stack), hosted CI for these uncommitted
+changes, hosted Vercel deployment/migration, and the production backup workflow
+(its `production` secrets are owner-only). Issue #1 and #3 remain closed on the
+evidence recorded above and in sections 8–10. Issues #2 and #4 remain blocked
+on owner credentials/permissions.
+
+### Readiness estimates (updated)
+
+| Dimension | Estimate | Reasoning |
+| --- | --- | --- |
+| Drips Wave automated review readiness | **88%** | Local build/typecheck/lint/tests, contract clippy/fmt/WASM, 9 browser tests, audit and secret scan are green, and the highest-severity backend/indexer/contract defects found in this audit are fixed with regression tests. Gap: current changes are uncommitted and have no CI run yet; production backup and hosted deployment remain blocked |
+| Human review readiness | **77%** | Net-refund semantics, invoice/payment authorization, indexer replay/concurrency and checkout retry behaviour are now explained and tested, and documentation is updated. Gaps: no independent audit, no multisig ceremony, no production evidence, and the current change set has not been pushed for review |
+| Production deployment readiness | **38%** | The code defects are materially reduced, but production migration, backup, key custody, monitoring/PITR and an independent audit remain outstanding |

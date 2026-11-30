@@ -23,8 +23,9 @@ vi.mock("@wpay/indexer/indexer", () => ({
 
 function service(overrides: { drain?: () => Promise<number> } = {}) {
   const drain = vi.fn(overrides.drain ?? (async () => 2));
+  const updateMany = vi.fn().mockResolvedValue({ count: 0 });
   const instance = new MaintenanceService(
-    {} as PrismaService,
+    { invoice: { updateMany } } as unknown as PrismaService,
     { drain } as unknown as WebhooksService,
     {
       env: { STELLAR_RPC_URL: "https://rpc.example" },
@@ -32,7 +33,7 @@ function service(overrides: { drain?: () => Promise<number> } = {}) {
       contracts: { paymentRouter: "C_PAYMENT" },
     } as unknown as AppConfig,
   );
-  return { drain, instance };
+  return { drain, updateMany, instance };
 }
 
 function controller() {

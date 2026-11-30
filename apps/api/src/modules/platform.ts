@@ -267,7 +267,9 @@ export class PlatformService {
         ...(query.merchantId ? { merchantId: query.merchantId } : {}),
         ...(user.role === "ADMIN" || user.role === "OPERATOR"
           ? {}
-          : { merchant: { ownerUserId: user.id } }),
+          : user.viaApiKey
+            ? { merchantId: user.scopedMerchantId ?? "__no_merchant_scope__" }
+            : { merchant: { ownerUserId: user.id } }),
       },
       orderBy: { createdAt: "desc" },
       take: limit + 1,
@@ -1002,7 +1004,7 @@ export class AdminController {
   }
 }
 
-const SubmitSchema = z.object({ xdr: z.string().min(32) });
+const SubmitSchema = z.object({ xdr: z.string().min(32).max(100_000) });
 
 /**
  * Submits a wallet-signed Soroban transaction. Public by design: the network

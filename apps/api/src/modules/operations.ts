@@ -285,9 +285,9 @@ export class RefundsService {
     if (!payment) throw new NotFoundException("payment not found");
     const isPayer = user.stellarAddress !== null && payment.payerAddress === user.stellarAddress;
     if (!isPayer) requireMerchantAccess(user, payment.merchant);
-    const remaining = payment.amount - payment.refunded;
+    const remaining = payment.net - payment.refunded;
     if (BigInt(input.amount) > remaining) {
-      throw new BadRequestException("refund exceeds the unrefunded amount");
+      throw new BadRequestException("refund exceeds the merchant's unrefunded net proceeds");
     }
     const row = await this.prisma.refund.create({
       data: {
@@ -374,6 +374,7 @@ export class RefundsService {
     });
     if (!row) throw new NotFoundException("refund not found");
     if (row.status !== "PENDING") throw new ConflictException("refund is already decided");
+    requireMerchantAccess(user, row.merchant);
     this.assertSettlementApprover(user, row.merchant.settlementAddress);
     // Refund ids are assigned by the RefundManager contract; the indexer links
     // them back to this record. Without that link there is nothing to sign and
@@ -417,6 +418,7 @@ export class RefundsService {
     if (row.status !== "APPROVED") {
       throw new ConflictException("only an approved refund can be signed on chain");
     }
+    requireMerchantAccess(user, row.merchant);
     this.assertSettlementApprover(user, row.merchant.settlementAddress);
     if (!row.contractRefundId) {
       throw new ConflictException({

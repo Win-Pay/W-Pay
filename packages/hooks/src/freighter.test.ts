@@ -9,6 +9,7 @@ import {
 
 const TESTNET = "Test SDF Network ; September 2015";
 const MAINNET = "Public Global Stellar Network ; September 2015";
+const FUTURENET = "Test SDF Future Network ; October 2022";
 
 function wallet(network: string | { network?: string }): FreighterLike {
   return {
@@ -32,6 +33,17 @@ describe("assertFreighterNetwork", () => {
     await expect(assertFreighterNetwork(MAINNET, wallet("TESTNET"))).rejects.toThrow(
       /Switch networks/,
     );
+    // Futurenet's passphrase also starts with "Test"; it must not satisfy Testnet.
+    await expect(assertFreighterNetwork(TESTNET, wallet(FUTURENET))).rejects.toThrow(
+      /Switch networks/,
+    );
+    await expect(assertFreighterNetwork(TESTNET, wallet("FUTURENET"))).rejects.toThrow(
+      /Switch networks/,
+    );
+  });
+
+  it("accepts the matching Futurenet network", async () => {
+    await expect(assertFreighterNetwork(FUTURENET, wallet("FUTURENET"))).resolves.toBeUndefined();
   });
 
   it("does not block wallets that cannot report a network", async () => {

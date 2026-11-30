@@ -152,8 +152,8 @@ redeploying them needs `SOROBAN_SOURCE_SECRET` and
 
 | Area | State |
 | --- | --- |
-| 16 Soroban contracts | Implemented in Rust, 140 tests (138 behaviour + 2 resource benchmarks), builds to `wasm32v1-none`; **all 16 deployed to Testnet** |
-| REST API (NestJS) | Implemented and hosted on Vercel: auth with HttpOnly refresh cookies, CSRF headers, rotating tokens and per-account lockout, merchants, payments, invoices, escrows, refunds, subscriptions, settlements, treasury, webhooks, analytics, audit, health, metrics; 190 tests including real Postgres integration |
+| 16 Soroban contracts | Implemented in Rust, 142 tests (140 behaviour + 2 resource benchmarks), builds to `wasm32v1-none`; **all 16 deployed to Testnet** |
+| REST API (NestJS) | Implemented and hosted on Vercel: auth with HttpOnly refresh cookies, CSRF headers, rotating tokens and per-account lockout, merchants, payments, invoices, escrows, refunds, subscriptions, settlements, treasury, webhooks, analytics, audit, health, metrics; 206 tests including real Postgres integration |
 | Database (Postgres + Prisma) | Schema, 8 migrations (including refresh-token families, indexer cursor and settlement automation), client, seed; transactions and rollbacks covered by integration tests; hosted on Neon with 7 migrations applied, 0008 pending |
 | Indexer | Soroban RPC event ingestion with durable cursors, idempotent persistence, checkpoints, dead-letter retry with admin visibility, historical replay and consistency reporting, health/metrics, payment/refund/escrow/settlement projections — implemented; runs as a 15-minute GitHub Actions + daily Vercel cron catch-up, **not** as a 5-second worker |
 | Settlement automation | Opt-in `off`/`prepare`/`execute` worker invoked by maintenance: atomic payment claims, refund-aware amounts, hold period, bounded resumable Soroban execution, exponential backoff, in-app alerts, retry endpoint and reconciliation report. The real API worker executed window 4 on Testnet on 2026-11-22 with four `SUCCESS` Soroban transactions; a later stable pass created no duplicate batch. The hosted API is still on the pre-automation build |
@@ -301,7 +301,7 @@ Contracts:
 
 ```bash
 rustup target add wasm32v1-none
-pnpm contracts:test             # 140 tests across 18 suites
+pnpm contracts:test             # 142 tests across 18 suites
 pnpm contracts:build            # 16 WASM artifacts
 ```
 
@@ -311,18 +311,18 @@ Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Contract tests | `pnpm contracts:test` | 140 passed, 0 failed (18 suites) |
-| Contract WASM build | `pnpm contracts:build` | 16/16 artifacts; hashes match deployed Testnet WASM |
-| Testnet deployment | `node scripts/deploy-testnet.cjs` | 16 contracts, all upload/create txs `SUCCESS` |
+| Contract tests | `pnpm contracts:test` | 142 passed, 0 failed (18 suites) |
+| Contract WASM build | `pnpm contracts:build` | 16/16 artifacts, `wasm32v1-none`; deployment-time hashes are recorded in `deployments/*.json`. The 2026-11-30 rebuild differs for the three changed contracts (PaymentRouter, RefundManager, MerchantRegistry), so those on-chain instances still run the pre-fix code until redeployed |
+| Testnet deployment | `node scripts/deploy-testnet.cjs` | 16 contracts, all upload/create txs `SUCCESS` (2026-11-12 deployment record) |
 | Testnet E2E payment | `node scripts/e2e-testnet.cjs` | payment 1 `Settled`, balances and event verified |
-| Isolated Testnet deployment | five-contract deploy with `DEPLOYMENTS_FILE=deployments/testnet-invoice-deployments.json` | 5/5 upload/create `SUCCESS`; WASM hashes match local build |
+| Isolated Testnet deployment | five-contract deploy with `DEPLOYMENTS_FILE=deployments/testnet-invoice-deployments.json` | 5/5 upload/create `SUCCESS`; hashes matched the local build at deployment time (2026-11-22) |
 | Isolated invoice E2E | `node scripts/e2e-invoice-testnet.cjs` | invoice 2 `Paid`, payment 2 `Settled`; events and exact fee split verified; four negative cases rejected |
 | Manual settlement on Testnet | same E2E | windows 1 and 2 `Executed`; underfunded and duplicate executions rejected |
 | Automatic settlement on Testnet | local API maintenance in `execute` mode | window 4 `EXECUTED`, 4/4 Soroban txs `SUCCESS`, no duplicate on stable pass |
 | TypeScript typecheck | `pnpm typecheck` | 23/23 tasks pass |
 | TypeScript build | `pnpm build` | passes (api, indexer, 3 Next apps, mobile, extension) |
-| TypeScript tests | `pnpm test` with `DATABASE_URL` | 278 passed, 2 skipped on 2026-11-23 (api 201, indexer 31, sdk 14, hooks 8, shared 10, e2e 10, database 4) |
-| API coverage | `pnpm --filter @wpay/api test:coverage` | 88.25% statements, 71.87% branches, 91.36% functions; the settlement executor is 90.42% statements |
+| TypeScript tests | `pnpm test` with `DATABASE_URL` | 291 passed, 2 skipped on 2026-11-30 (api 206, indexer 37, sdk 15, hooks 9, shared 10, e2e 10, database 4) |
+| API coverage | `pnpm --filter @wpay/api test:coverage` | 88.16% statements, 72.2% branches, 92.57% functions; the settlement executor is 90.42% statements |
 | Settlement automation (unit/integration) | Postgres integration suite, fake executor | claim once, refund aggregation, hold exclusion, success, retry backoff, non-retryable and cancellation paths, reconciliation totals and malformed-window detection |
 | Settlement metrics | `GET /v1/health/metrics` | 200 on 2026-11-23 with eligible, pending, age, run, retry-reason, duration, reconciliation and worker series; bounded labels, no addresses; unit + Postgres integration tests |
 | Settlement automation (Testnet) | supervised API maintenance | real claim, batch and four `SUCCESS` on-chain transactions; see `deployments/testnet-invoice-automation.json` |

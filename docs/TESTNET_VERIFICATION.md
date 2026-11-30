@@ -9,12 +9,19 @@ its own records in [`deployments/`](../deployments).
 W-Pay is **Testnet only**. There is no mainnet deployment, no real funds and no
 external audit.
 
+> **2026-11-30 status:** the refund net-cap, payment-router refund status and
+> merchant reactivation event fixes exist only in source. The deployed Testnet
+> PaymentRouter, RefundManager and MerchantRegistry still run the earlier WASM;
+> the rebuilt artifacts do not match `deployments/testnet.json`. No deployment
+> transaction was sent, so the evidence below does not cover those changes. A
+> redeploy/upgrade is the owner's next step before relying on them on chain.
+
 ## Current status at a glance
 
 | Area | Status | Evidence |
 | --- | --- | --- |
 | Original 16 contracts | PASS (Testnet) | Upload/create txs `SUCCESS`; read-only RPC re-check; WASM hashes matched |
-| Isolated invoice + settlement contracts | PASS (Testnet) | Five contracts deployed 2026-11-22; WASM hashes match local build |
+| Isolated invoice + settlement contracts | PASS (Testnet) | Five contracts deployed 2026-11-22; WASM hashes matched the local build at deployment time (pre-2026-11-30 source) |
 | On-chain invoice payment | PASS (Testnet) | Invoice 2 created and paid; events and balance deltas verified |
 | Manual settlement windows | PASS (Testnet) | Windows 1 and 2 executed; underfunded and duplicate executions rejected |
 | Automatic settlement | PASS (Testnet, supervised) | API maintenance claimed payment, created and executed window 4 on chain |

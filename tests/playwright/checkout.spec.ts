@@ -39,7 +39,7 @@ async function mockApi(page: Page, submitStatus: "SUCCESS" | "FAILED" = "SUCCESS
       status: 201,
       contentType: "application/json",
       body: JSON.stringify({
-        xdr: "AAAAAgAAAABmYWtlLXRyYW5zYWN0aW9uLXhkcg==",
+        xdr: "AAAAAgAAAAA8LDSl/jWu0rc/zJ5YARuWkZbUbq0X449WXJtNri270gAAAGQAAAAAAAAAAgAAAAEAAAAAAAAAAAAAAABrDUmAAAAAAAAAAAEAAAAAAAAACwAAAAAAAAACAAAAAAAAAAA=",
         networkPassphrase: "Test SDF Network ; September 2015",
         contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
         method: "create_payment",
@@ -92,7 +92,7 @@ test("connects, signs, submits once and shows the confirmed transaction", async 
   await page.addInitScript(({ address }) => {
     (window as unknown as { freighter: unknown }).freighter = {
       getAddress: async () => ({ address }),
-      signTransaction: async (xdr: string) => ({ signedTxXdr: `signed:${xdr}` }),
+      signTransaction: async (xdr: string) => ({ signedTxXdr: xdr }),
     };
   }, { address: WALLET });
 
@@ -120,7 +120,7 @@ test("surfaces a failed network submission and does not mark the invoice paid", 
   await page.addInitScript(({ address }) => {
     (window as unknown as { freighter: unknown }).freighter = {
       getAddress: async () => ({ address }),
-      signTransaction: async (xdr: string) => ({ signedTxXdr: `signed:${xdr}` }),
+      signTransaction: async (xdr: string) => ({ signedTxXdr: xdr }),
     };
   }, { address: WALLET });
 

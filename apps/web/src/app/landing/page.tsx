@@ -45,10 +45,10 @@ export default function LandingPage(): React.ReactElement {
           </div>
         </div>
 
-        <div className="landing-preview" aria-label="Checkout preview">
+        <div className="landing-preview" aria-label="Example checkout preview">
           <div className="landing-preview-row">
             <strong>Northwind Studio</strong>
-            <span className="wp-badge">OPEN</span>
+            <span className="wp-badge">EXAMPLE</span>
           </div>
           <div className="landing-preview-amount">125.0000000 XLM</div>
           <div className="landing-preview-row">
@@ -65,7 +65,7 @@ export default function LandingPage(): React.ReactElement {
           </div>
           <div className="landing-preview-row">
             <span className="wp-muted">Settlement</span>
-            <span>Verified on Stellar</span>
+            <span>Verified after ledger confirmation</span>
           </div>
         </div>
       </header>

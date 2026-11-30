@@ -65,6 +65,7 @@ export function usePolling(callback: () => void, intervalMs: number, enabled = t
 // Legacy keys from builds that persisted credentials; removed on mount.
 const LEGACY_TOKEN_KEY = "wpay.token";
 const LEGACY_REFRESH_KEY = "wpay.refresh";
+const SIGNED_OUT_KEY = "wpay.signed_out";
 /**
  * Resolves the backend URL without silently pointing production builds at
  * localhost. A missing NEXT_PUBLIC_API_URL is a deployment error the UI must
@@ -138,6 +139,9 @@ export function useSession(defaultApiUrl?: string): Session {
 
   const setSession = useCallback(
     (session: AuthSession) => {
+      if (typeof window !== "undefined") {
+        window.localStorage.removeItem(SIGNED_OUT_KEY);
+      }
       api.setToken(session.accessToken);
       setTokenState(session.accessToken);
       setUser(session.user);
@@ -149,6 +153,12 @@ export function useSession(defaultApiUrl?: string): Session {
 
   const refreshSession = useCallback(async (): Promise<string | null> => {
     if (typeof window === "undefined") return null;
+    // A failed logout could leave the refresh cookie in place; never let a
+    // reload silently sign the user back in after they asked to log out.
+    if (window.localStorage.getItem(SIGNED_OUT_KEY)) {
+      setRestoring(false);
+      return null;
+    }
     if (refreshInFlight.current) return refreshInFlight.current;
     const run = (async () => {
       let csrfToken = csrfRef.current;
@@ -193,6 +203,9 @@ export function useSession(defaultApiUrl?: string): Session {
   }, [refreshSession]);
 
   const logout = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(SIGNED_OUT_KEY, "1");
+    }
     void (async () => {
       let csrfToken = csrfRef.current;
       if (!csrfToken) {
@@ -414,19 +427,23 @@ export async function assertFreighterNetwork(
   }
   if (!reported) return;
 
-  const expectedTestnet = networkPassphrase.startsWith("Test SDF Network");
-  const expectedPublic = networkPassphrase.startsWith("Public Global Stellar Network");
-  const normalized = reported.toUpperCase();
+  // Exact aliases only: substring matching would accept Futurenet for Testnet
+  // because its passphrase also starts with "Test".
+  const aliases: Record<string, string[]> = {
+    "Test SDF Network ; September 2015": ["TESTNET"],
+    "Public Global Stellar Network ; September 2015": ["PUBLIC", "MAINNET"],
+    "Test SDF Future Network ; October 2022": ["FUTURENET"],
+  };
+  const labels: Record<string, string> = {
+    "Test SDF Network ; September 2015": "Testnet",
+    "Public Global Stellar Network ; September 2015": "Mainnet",
+    "Test SDF Future Network ; October 2022": "Futurenet",
+  };
+  const normalized = reported.trim().toUpperCase();
   const matches =
-    reported === networkPassphrase ||
-    (expectedTestnet && normalized.includes("TEST")) ||
-    (expectedPublic && normalized.includes("PUBLIC"));
+    reported === networkPassphrase || (aliases[networkPassphrase] ?? []).includes(normalized);
   if (!matches) {
-    const expected = expectedTestnet
-      ? "Testnet"
-      : expectedPublic
-        ? "Mainnet"
-        : networkPassphrase;
+    const expected = labels[networkPassphrase] ?? networkPassphrase;
     throw new Error(
       `Wallet is on ${reported}, but this transaction targets ${expected}. Switch networks in Freighter and retry.`,
     );

@@ -137,6 +137,38 @@ fn cannot_refund_more_than_payment() {
 }
 
 #[test]
+fn cannot_refund_the_platform_fee() {
+    let w = world();
+    // 10_000 gross with a 200 bps fee leaves 9_800 in merchant settlement.
+    assert_eq!(
+        w.refunds.try_request(
+            &w.payer,
+            &w.payment_id,
+            &9_801,
+            &string(&w.env, "fee included")
+        ),
+        Err(Ok(Error::LimitExceeded))
+    );
+}
+
+#[test]
+fn full_net_proceeds_can_be_refunded() {
+    let w = world();
+    let id = w
+        .refunds
+        .request(&w.payer, &w.payment_id, &9_800, &string(&w.env, "cancel"));
+    w.refunds.approve(&w.settlement, &id);
+    assert_eq!(w.refunds.get(&id).status, RefundStatus::Approved);
+
+    let token = TokenClient::new(&w.env, &w.token);
+    assert_eq!(token.balance(&w.payer), 99_800);
+    assert_eq!(token.balance(&w.settlement), 0);
+    let payment = w.router.get_payment(&w.payment_id);
+    assert_eq!(payment.refunded, 9_800);
+    assert_eq!(payment.status, payment_router::PaymentStatus::Refunded);
+}
+
+#[test]
 fn only_payer_can_request() {
     let w = world();
     assert_eq!(
@@ -208,7 +240,8 @@ fn cumulative_refunds_cannot_exceed_payment() {
     assert_eq!(w.refunds.count(), 2);
     w.refunds.approve(&w.settlement, &first);
 
-    // Only 4_000 of the payment is left, so the second approval must refuse.
+    // Only 3_800 of the net proceeds are left, so the second approval must
+    // refuse even though the gross payment still looks large enough.
     assert_eq!(
         w.refunds.try_approve(&w.settlement, &second),
         Err(Ok(Error::LimitExceeded))

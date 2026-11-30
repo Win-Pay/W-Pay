@@ -50,6 +50,18 @@ type Tab =
   | "subscriptions"
   | "developers";
 
+function checkoutBase(): string {
+  const configured = process.env.NEXT_PUBLIC_CHECKOUT_URL?.replace(/\/+$/, "");
+  if (configured) return configured;
+  if (
+    typeof window !== "undefined" &&
+    ["localhost", "127.0.0.1"].includes(window.location.hostname)
+  ) {
+    return "http://localhost:3000";
+  }
+  return "https://wpay-web.vercel.app";
+}
+
 export default function MerchantDashboard(): React.ReactElement {
   const session = useSession();
   const [merchants, setMerchants] = useState<MerchantRecord[]>([]);
@@ -134,6 +146,7 @@ export default function MerchantDashboard(): React.ReactElement {
               <Select
                 value={merchantId}
                 onChange={setMerchantId}
+                ariaLabel="Active merchant"
                 options={merchants.map((entry) => ({ value: entry.id, label: entry.name }))}
               />
             ) : undefined
@@ -155,7 +168,7 @@ export default function MerchantDashboard(): React.ReactElement {
               </Badge>
             </div>
 
-            <div className="dash-tabs">
+            <div className="dash-tabs" role="tablist" aria-label="Merchant sections">
               {(
                 [
                   "overview",
@@ -169,6 +182,8 @@ export default function MerchantDashboard(): React.ReactElement {
               ).map((entry) => (
                 <button
                   key={entry}
+                  role="tab"
+                  aria-selected={tab === entry}
                   className="dash-tab"
                   data-active={tab === entry}
                   onClick={() => setTab(entry)}
@@ -537,6 +552,9 @@ function Invoices({
   }
 
   async function cancel(id: string): Promise<void> {
+    if (!window.confirm("Cancel this invoice? The payment link will stop accepting payments.")) {
+      return;
+    }
     try {
       await api.invoices.cancel(id);
       await reload();
@@ -545,10 +563,9 @@ function Invoices({
     }
   }
 
-  const checkoutUrl =
-    created && typeof window !== "undefined"
-      ? `${window.location.origin.replace(/merchant[^.]*/, "wpay-web")}/?invoice=${created.number}`
-      : null;
+  const checkoutUrl = created
+    ? `${checkoutBase()}/?invoice=${encodeURIComponent(created.number)}`
+    : null;
 
   return (
     <div className="wp-stack">
@@ -750,6 +767,9 @@ function Refunds({
   }
 
   async function reject(id: string): Promise<void> {
+    if (!window.confirm("Reject this refund request? This cannot be undone.")) {
+      return;
+    }
     try {
       await api.refunds.reject(id, "declined by merchant");
       await reload();
@@ -1151,6 +1171,9 @@ function Developers({
   }
 
   async function removeEndpoint(id: string): Promise<void> {
+    if (!window.confirm("Remove this webhook endpoint? Deliveries to it will stop.")) {
+      return;
+    }
     try {
       await api.webhooks.remove(id);
       await reload();
@@ -1174,6 +1197,9 @@ function Developers({
   }
 
   async function revokeKey(id: string): Promise<void> {
+    if (!window.confirm("Revoke this API key? Integrations using it will fail immediately.")) {
+      return;
+    }
     try {
       await api.apiKeys.revoke(id);
       await reload();

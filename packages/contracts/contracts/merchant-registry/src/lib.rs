@@ -175,6 +175,9 @@ impl MerchantRegistry {
         env.storage()
             .instance()
             .set(&DataKey::ActiveCount, &(active + 1));
+        // Reuse the approve event so the indexer projects the merchant back to
+        // ACTIVE exactly as it does for first approval.
+        env.events().publish((symbol_short!("approve"), id), caller);
         Ok(())
     }
 

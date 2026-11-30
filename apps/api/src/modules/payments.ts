@@ -156,13 +156,20 @@ export class PaymentsService {
 
       const transaction =
         merchant.registryId && this.soroban.has("paymentRouter")
-          ? await this.soroban.paymentIntent({
-              payer,
-              merchantId: merchant.registryId,
-              token: input.token,
-              amount,
-              memo: input.memo ?? "",
-            })
+          ? await this.soroban
+              .paymentIntent({
+                payer,
+                merchantId: merchant.registryId,
+                token: input.token,
+                amount,
+                memo: input.memo ?? "",
+              })
+              .catch(async (error: unknown) => {
+                // Do not leave a PENDING record for a payment the customer was
+                // never given a transaction to sign.
+                await this.prisma.payment.delete({ where: { id: row.id } }).catch(() => undefined);
+                throw error;
+              })
           : null;
 
       const result = { payment: toPaymentRecord(row), transaction };
@@ -305,12 +312,31 @@ export class PaymentsService {
           throw new ConflictException("payment was finalised by another transaction");
         }
         const payment = await tx.payment.findUniqueOrThrow({ where: { id } });
+        // A memo is merchant-chosen and may collide with another merchant's
+        // public invoice number. Only an invoice owned by this merchant with
+        // the same token and amount, still payable for this transaction's
+        // ledger time, can be settled by this payment.
+        const invoiceEligibility = verified.createdAt
+          ? {
+              OR: [
+                { status: "OPEN" as const },
+                { status: "EXPIRED" as const, dueAt: { gte: verified.createdAt } },
+              ],
+            }
+          : { status: "OPEN" as const };
         if (payment.memo) {
           await tx.invoice.updateMany({
-            where: { number: payment.memo, paymentId: null },
+            where: {
+              number: payment.memo,
+              merchantId: payment.merchantId,
+              token: payment.token,
+              amount: payment.amount,
+              paymentId: null,
+              ...invoiceEligibility,
+            },
             data: {
               status: "PAID",
-              paidAt: new Date(),
+              paidAt: verified.createdAt ?? new Date(),
               paymentId: payment.id,
               contractPaymentId: verified.contractPaymentId,
               txHash,
@@ -318,10 +344,17 @@ export class PaymentsService {
           });
         }
         await tx.invoice.updateMany({
-          where: { contractPaymentId: verified.contractPaymentId, paymentId: null },
+          where: {
+            contractPaymentId: verified.contractPaymentId,
+            merchantId: payment.merchantId,
+            token: payment.token,
+            amount: payment.amount,
+            paymentId: null,
+            ...invoiceEligibility,
+          },
           data: {
             status: "PAID",
-            paidAt: new Date(),
+            paidAt: verified.createdAt ?? new Date(),
             paymentId: payment.id,
             txHash,
           },

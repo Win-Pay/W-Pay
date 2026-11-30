@@ -121,11 +121,14 @@ the install/build commands; the Turbo filter builds shared packages
 
 ## 3. Environment variables
 
-Each app needs exactly one build-time public variable:
+Each app needs one build-time public API variable; the merchant dashboard and
+mobile app optionally take a checkout base URL for copied payment links:
 
 | Variable | Value | Scope |
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | `https://wpay-api-six.vercel.app` | Production, Preview, Development |
+| `NEXT_PUBLIC_CHECKOUT_URL` | `https://wpay-web.vercel.app` (merchant dashboard; default used if unset) | Production, Preview, Development |
+| `VITE_CHECKOUT_URL` | `https://wpay-web.vercel.app` (mobile; default used if unset) | Production, Preview, Development |
 
 Set it per project:
 

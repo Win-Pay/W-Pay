@@ -177,10 +177,15 @@ export class InvoicesService {
     });
     if (!row) throw new NotFoundException("invoice not found");
     requireMerchantAccess(user, row.merchant);
-    if (row.status !== "OPEN") throw new ConflictException("only open invoices can be cancelled");
-    const updated = await this.prisma.invoice.update({ where: { id }, data: { status: "CANCELLED" } });
+    const updated = await this.prisma.invoice.updateMany({
+      where: { id, status: "OPEN" },
+      data: { status: "CANCELLED" },
+    });
+    if (updated.count === 0) {
+      throw new ConflictException("only open invoices can be cancelled");
+    }
     await this.audit.record(user, "invoice.cancelled", "Invoice", id, {});
-    return toInvoiceRecord(updated);
+    return toInvoiceRecord(await this.prisma.invoice.findUniqueOrThrow({ where: { id } }));
   }
 
   /** Builds the payment intent the customer's own wallet signs for this invoice. */
@@ -191,7 +196,14 @@ export class InvoicesService {
     });
     if (!row) throw new NotFoundException("invoice not found");
     if (row.status !== "OPEN") throw new ConflictException("invoice is not open");
-    if (row.dueAt.getTime() < Date.now()) throw new ConflictException("invoice has expired");
+    if (row.dueAt.getTime() < Date.now()) {
+      // Persist the expiry so public listings stop advertising a payable invoice.
+      await this.prisma.invoice.updateMany({
+        where: { id: row.id, status: "OPEN" },
+        data: { status: "EXPIRED" },
+      });
+      throw new ConflictException("invoice has expired");
+    }
     if (!this.soroban.has("paymentRouter")) {
       throw new ConflictException("Soroban contracts are not configured");
     }
@@ -199,11 +211,23 @@ export class InvoicesService {
       throw new ConflictException("merchant is not registered on chain");
     }
 
+    // Build the transaction first; never persist a PENDING payment for a
+    // customer who was not given anything to sign.
+    const intent = await this.soroban.paymentIntent({
+      payer: input.payer,
+      merchantId: row.merchant.registryId,
+      token: row.token,
+      amount: row.amount,
+      memo: row.number,
+    });
+    if (!intent) throw new ConflictException("unable to build invoice payment");
+
     const { fee, net } = splitAmount(row.amount, row.merchant.feeBps);
     let payment = await this.prisma.payment.findFirst({
       where: {
         merchantId: row.merchantId,
         payerAddress: input.payer,
+        token: row.token,
         memo: row.number,
         amount: row.amount,
         status: "PENDING",
@@ -225,14 +249,6 @@ export class InvoicesService {
       });
     }
 
-    const intent = await this.soroban.paymentIntent({
-      payer: input.payer,
-      merchantId: row.merchant.registryId,
-      token: row.token,
-      amount: row.amount,
-      memo: row.number,
-    });
-    if (!intent) throw new ConflictException("unable to build invoice payment");
     return { ...intent, paymentId: payment.id };
   }
 
@@ -282,6 +298,16 @@ export class InvoicesService {
     ) {
       throw new BadRequestException("transaction does not match this invoice");
     }
+    // Expiry is judged at ledger close time, not at confirmation time: a
+    // payment submitted before the deadline remains valid even if the customer
+    // waits to confirm it.
+    if (verified.createdAt && verified.createdAt.getTime() > row.dueAt.getTime()) {
+      await this.prisma.invoice.updateMany({
+        where: { id: row.id, status: "OPEN" },
+        data: { status: "EXPIRED" },
+      });
+      throw new BadRequestException("payment was submitted after the invoice expired");
+    }
 
     try {
       const updated = await this.prisma.$transaction(async (tx) => {
@@ -290,6 +316,15 @@ export class InvoicesService {
             OR: [{ txHash }, { contractPaymentId: verified.contractPaymentId }],
           },
         });
+        if (
+          payment &&
+          (payment.merchantId !== row.merchantId ||
+            payment.token !== row.token ||
+            payment.amount !== verified.amount ||
+            (payment.memo !== null && payment.memo !== row.number))
+        ) {
+          throw new ConflictException("transaction is linked to an unrelated payment record");
+        }
         if (payment?.status === "SETTLED" && payment.txHash !== txHash) {
           throw new ConflictException("transaction is already linked to another payment");
         }
@@ -298,6 +333,7 @@ export class InvoicesService {
             where: {
               merchantId: row.merchantId,
               payerAddress: verified.payer,
+              token: row.token,
               memo: row.number,
               amount: row.amount,
               status: "PENDING",
@@ -341,16 +377,22 @@ export class InvoicesService {
             },
           });
         }
-        return tx.invoice.update({
-          where: { id: row.id },
+        const marked = await tx.invoice.updateMany({
+          where: { id: row.id, status: "OPEN" },
           data: {
             status: "PAID",
-            paidAt: row.paidAt ?? new Date(),
+            paidAt: row.paidAt ?? verified.createdAt ?? new Date(),
             paymentId: payment.id,
             contractPaymentId: verified.contractPaymentId,
             txHash,
           },
         });
+        if (marked.count === 0) {
+          const current = await tx.invoice.findUniqueOrThrow({ where: { id: row.id } });
+          if (current.status === "PAID" && current.txHash === txHash) return current;
+          throw new ConflictException("invoice was finalised by another transaction");
+        }
+        return tx.invoice.findUniqueOrThrow({ where: { id: row.id } });
       });
       await this.audit.record(null, "invoice.paid", "Invoice", row.id, {
         txHash,

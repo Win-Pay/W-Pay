@@ -72,6 +72,20 @@ export class MaintenanceService {
       this.logger.warn(`webhook drain failed: ${webhookError}`);
     }
 
+    let expiredInvoices = 0;
+    let invoiceError: string | null = null;
+    try {
+      expiredInvoices = (
+        await this.prisma.invoice.updateMany({
+          where: { status: "OPEN", dueAt: { lt: new Date() } },
+          data: { status: "EXPIRED" },
+        })
+      ).count;
+    } catch (error) {
+      invoiceError = describeError(error);
+      this.logger.warn(`invoice expiry sweep failed: ${invoiceError}`);
+    }
+
     let indexer: Record<string, unknown> = { skipped: true };
     try {
       const runner = new Indexer(this.prisma, {
@@ -108,8 +122,13 @@ export class MaintenanceService {
     }
 
     return {
-      ok: webhookError === null && !("error" in indexer) && settlementError === null,
+      ok:
+        webhookError === null &&
+        !("error" in indexer) &&
+        settlementError === null &&
+        invoiceError === null,
       webhooks: { delivered, error: webhookError },
+      invoices: { expired: expiredInvoices, error: invoiceError },
       indexer,
       settlement,
       durationMs: Date.now() - started,

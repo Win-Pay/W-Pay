@@ -113,6 +113,7 @@ export class HttpClient {
       } catch (error) {
         const retryable =
           (error instanceof TypeError || (error instanceof Error && error.name === "AbortError")) &&
+          !options.signal?.aborted &&
           idempotent &&
           attempt <= this.maxRetries;
         if (!retryable) throw error;
@@ -143,6 +144,11 @@ export class HttpClient {
     if (this.apiKey) headers["x-api-key"] = this.apiKey;
     if (options.idempotencyKey) headers["idempotency-key"] = options.idempotencyKey;
 
+    if (options.signal?.aborted) {
+      const aborted = new Error("request aborted");
+      aborted.name = "AbortError";
+      throw aborted;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const abort = () => controller.abort();
