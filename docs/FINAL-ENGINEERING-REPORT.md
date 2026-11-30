@@ -754,6 +754,30 @@ migration/redeploy for #2, a real production backup plus restore for #4) can be
 met without the credentials above. Issue #1 and #3 remain closed on their
 recorded evidence.
 
+### Verification of the pinning change (2026-11-30)
+
+- CI run [46410992127](https://github.com/Win-Pay/W-Pay/actions/runs/46410992127)
+  and Security run [46410992116](https://github.com/Win-Pay/W-Pay/actions/runs/46410992116)
+  succeeded on `43349d1`: Soroban contracts (with the SHA-pinned Rust toolchain
+  and explicit `toolchain: stable`), Rust audit, TypeScript workspace, k6,
+  browser wallet flow, both container builds, dependency audit, CodeQL, Trivy
+  and Gitleaks.
+- Local suite on the same tree: 291 passed, 2 skipped (api 206, indexer 37, sdk
+  15, hooks 9, shared 10, e2e 10, database 4) against the local PostgreSQL 16
+  database with all 8 migrations applied.
+- Dependabot parsed the new `.github/dependabot.yml` immediately and opened PR
+  [#5](https://github.com/Win-Pay/W-Pay/pull/5), a grouped bump of 16 actions
+  across major versions (checkout 4→7, codeql 3→4, artifact actions 4→7/8).
+  That is not a routine pin refresh, so it was closed unmerged pending separate
+  review and test runs; Dependabot will reopen on its next cycle.
+- The repaired dependency-review workflow ran on PR #5 but failed with `403`
+  from the dependency-graph diff API. GraphQL reports zero dependency-graph
+  manifests for this pnpm workspace, so there is nothing to diff; GitHub lists
+  pnpm Dependabot graph jobs and automatic dependency submission as unsupported,
+  and this token cannot read or change the repository security settings. The
+  push-time `Dependency audit` job remains the operative vulnerability gate.
+  The check is deliberately not marked required.
+
 ### Readiness estimates (unchanged by this pass)
 
 | Dimension | Estimate | Reasoning |

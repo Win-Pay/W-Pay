@@ -289,9 +289,10 @@ stored cursors, then runs settlement automation in the configured mode
 The repository secret is configured and a manual dispatch on 2026-11-13
 returned `ok:true` across all 16 contracts. The hosted function predates the
 settlement-automation code and migration 0008, so those steps only take effect
-after the owner redeploys and migrates. A check on 2026-11-22 confirmed the
-stale build: `GET /v1/admin/settlements/automation` returns `404 NOT_FOUND`,
-while `/v1/health` and `/v1/health/ready` remain `200`. Lag is minutes rather than the day
+after the owner redeploys and migrates. A re-check on 2026-11-30 confirmed the
+stale build: `GET /v1/admin/settlements/automation` and the reconciliation route
+return `404`, while `/v1/health` and `/v1/health/ready` remain `200` with 16/16
+contracts. Lag is minutes rather than the day
 a Vercel-only cron would leave; real-time behaviour still needs the
 Compose/Kubernetes workers. Health still reports
 `database: "up"` because it checks the connection, not worker liveness. Refund

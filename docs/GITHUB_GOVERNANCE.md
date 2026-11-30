@@ -7,9 +7,9 @@ and the exact owner steps. It does not claim that protections are enabled.
 
 | Control | Status | Evidence |
 | --- | --- | --- |
-| CI on `main` | PASS | CI run 46406023991 and Security run 46406023987 succeeded on `70bacfe` (2026-11-30), following 46405006863/46405006891 on `ebfbb86` |
+| CI on `main` | PASS | CI run 46410992127 and Security run 46410992116 succeeded on `43349d1` (2026-11-30), the first run with every action pinned to a commit SHA; earlier green runs 46406023991/46406023987 on `70bacfe` |
 | Workflow action pinning | PASS | Every `uses:` in `.github/workflows` resolves to a 40-character commit SHA (checked 2026-11-30). `.github/dependabot.yml` opens one grouped `github-actions` update PR weekly so pins do not age silently |
-| Dependency review | Configured | `.github/workflows/dependency-review.yml`; PR-only by design. The previous `@v4` ref does not exist upstream (only `v4.x.y` tags), which would have failed the first PR; it is now pinned to the `v4.9.0` commit |
+| Dependency review | **BLOCKED (graph empty)** | The broken `@v4` ref is fixed (pinned to `v4.9.0`, `2031cfc`), but the job still fails on PR [#5](https://github.com/Win-Pay/W-Pay/pull/5) (run 46411349469) with `403` from the dependency-graph diff API. GraphQL reports `dependencyGraphManifests.totalCount = 0`, so there is nothing to diff. The existing `Dependency audit` (`pnpm audit --prod`) job covers the same vulnerability scope meanwhile. Do not add it as a required check until it can run |
 | CodeQL, Trivy, Gitleaks, dependency audit | Configured | `.github/workflows/security.yml`; green in run 46406023987 |
 | Branch protection on `main` | **BLOCKED** | `GET /repos/Win-Pay/W-Pay/branches/main/protection` returns `403 Resource not accessible by integration` with the current token (rechecked 2026-11-30) |
 | Force-push / deletion protection | **NOT VERIFIED** | Requires the same branch-protection API/UI access |
@@ -42,6 +42,18 @@ Use the job names that GitHub reports, not workflow names:
 
 Dependency review runs only on pull requests. Do not add it as a required check
 for pushes; it would never report.
+
+The dependency-review job currently fails before it reaches this repository's
+code: the dependency graph has no manifests for the pnpm workspace (GraphQL
+`dependencyGraphManifests.totalCount` is `0`, and the SBOM endpoint returns
+`404`). GitHub lists pnpm static analysis as supported but Dependabot graph jobs
+and automatic dependency submission as unsupported for pnpm, and the current
+token cannot read or change the repository's security settings. The owner should
+confirm **Settings > Code security > Dependency graph** is enabled and re-run the
+check on a pull request; if the graph stays empty for `pnpm-lock.yaml`, this is a
+platform limitation rather than a repository misconfiguration. `Dependency audit`
+(`pnpm audit --prod --audit-level=high`) runs on every push and is the operative
+vulnerability gate in the meantime.
 
 ## Action pinning
 
