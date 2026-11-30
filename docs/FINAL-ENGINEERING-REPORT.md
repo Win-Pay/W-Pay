@@ -695,3 +695,69 @@ Issue #1 and #3 remain closed on the evidence recorded above and in sections
 | Drips Wave automated review readiness | **88%** | Local build/typecheck/lint/tests, contract clippy/fmt/WASM, 9 browser tests, audit and secret scan are green, CI and Security are green on `ebfbb86`, and the highest-severity defects found in this audit are fixed with regression tests. Gaps: production backup and hosted deployment remain blocked; two triaged Rust advisories |
 | Human review readiness | **77%** | Net-refund semantics, invoice/payment authorization, indexer replay/concurrency and checkout retry behaviour are now explained and tested, documentation is updated, and the change set is pushed with green CI. Gaps: no independent audit, no multisig ceremony and no production evidence |
 | Production deployment readiness | **38%** | The code defects are materially reduced, but production migration, backup, key custody, monitoring/PITR and an independent audit remain outstanding |
+
+## 13. Update — 2026-11-30 hosted, domain and governance follow-up
+
+No owner credentials exist in this workspace (`DATABASE_URL`, `SOROBAN_*`
+secrets, `VERCEL_TOKEN`, `NEON_API_KEY`, `BACKUP_GPG_PASSPHRASE` and
+`REDIS_URL` are all unset), so this pass could not perform the production
+migration, API redeploy, contract redeploy or production backup. It records the
+current external state and completes the repository-side work that remained.
+
+### Repository changes
+
+- Every `uses:` in `.github/workflows` now references a 40-character commit SHA
+  with the original tag in a comment. The refs were resolved through the GitHub
+  API and annotated tags were dereferenced to commits. `dtolnay/rust-toolchain`
+  gains an explicit `with: toolchain: stable` because a pinned SHA no longer
+  carries the toolchain name in its ref.
+- `actions/dependency-review-action@v4` was a broken reference: that major tag
+  does not exist upstream (only `v4.x.y`). The workflow is now pinned to the
+  `v4.9.0` commit (`2031cfc`), so the first PR will run instead of failing to
+  resolve the action.
+- `.github/dependabot.yml` opens one grouped `github-actions` update PR per week
+  so the pins stay current. Workflow YAML parses and every action reference
+  resolves to a 40-hex SHA (checked locally 2026-11-30; the next CI run
+  exercises the pins).
+
+### External state re-verified 2026-11-30
+
+- Hosted API `https://wpay-api-six.vercel.app/v1/health` and `/v1/health/ready`
+  return 200 with `database: up`, `soroban: up`, 16/16 contract flags, but
+  `/v1/admin/settlements/automation` still returns **404**. The hosted build
+  predates migration 0008 and this code; redeploy is required (owner).
+- The three frontends return 200. No fake data was observed, but they call the
+  same stale API.
+- `winpay.com` and `www.winpay.com` resolve to Cloudflare and return `302` to
+  `/zh-tw/` from an unrelated PHP 8.2.32 origin. The domain is not attached to
+  this app; do not claim it. The DNS steps are in [VERCEL.md](VERCEL.md).
+- Contract sources and local WASM builds differ from the deployed hashes:
+
+  | Contract | Recorded `wasmSha256` | Local build |
+  | --- | --- | --- |
+  | PaymentRouter | `26028f4f…11412` | `f90aeb0b…32d07` |
+  | RefundManager | `42685c37…6114` | `b52fc9e9…6bbdd` |
+  | MerchantRegistry | `bbf99ed9…c80d` | `480f1b1c…b402` |
+
+  This confirms the refund/reactivation fixes are **not** on Testnet. No signing
+  secret is available, so redeploying remains owner-only.
+- Scheduled backup run 46409755454 (`70bacfe`) failed for the documented reason:
+  `production` has no `DATABASE_URL` or `BACKUP_GPG_PASSPHRASE`. The failure
+  issue is automatically maintained. Local encrypted backup and restore drill
+  evidence is unchanged and is not production evidence.
+- `GET /repos/Win-Pay/W-Pay/branches/main/protection` and environment-secret
+  reads still return `403` with this token; `production` still has no protection
+  rules. The exact owner runbook is in [GITHUB_GOVERNANCE.md](GITHUB_GOVERNANCE.md).
+
+Issues #2 and #4 remain open: neither acceptance criterion (a verified hosted
+migration/redeploy for #2, a real production backup plus restore for #4) can be
+met without the credentials above. Issue #1 and #3 remain closed on their
+recorded evidence.
+
+### Readiness estimates (unchanged by this pass)
+
+| Dimension | Estimate | Reasoning |
+| --- | --- | --- |
+| Drips Wave automated review readiness | **88%** | Workflow actions are now immutable and the broken dependency-review ref is fixed, but the largest gaps (hosted deployment/migration, production backup, contract redeploy) are credential-bound |
+| Human review readiness | **77%** | Evidence and documentation are current; independent audit, multisig ceremony and production evidence are still absent |
+| Production deployment readiness | **38%** | Unchanged: no production migration, backup, key custody, PITR or audit |

@@ -1,21 +1,22 @@
 # GitHub governance
 
-Last checked: 2026-11-23. This page records what is configured, what is blocked,
+Last checked: 2026-11-30. This page records what is configured, what is blocked,
 and the exact owner steps. It does not claim that protections are enabled.
 
 ## Current state
 
 | Control | Status | Evidence |
 | --- | --- | --- |
-| CI on `main` | PASS | CI run 45167056648 and Security run 45167056853 succeeded on `3b79e2f` (2026-11-23); earlier green runs on `5b3e704`, `66d3fac`, `945d696`, `89aa100` and `8fefda0` |
-| Dependency review | Configured | `.github/workflows/dependency-review.yml`; PR-only by design |
-| CodeQL, Trivy, Gitleaks, dependency audit | Configured | `.github/workflows/security.yml`; green in run 45074675203 |
-| Branch protection on `main` | **BLOCKED** | `GET /repos/Win-Pay/W-Pay/branches/main/protection` returns `403 Resource not accessible by integration` with the current token (rechecked 2026-11-23) |
+| CI on `main` | PASS | CI run 46406023991 and Security run 46406023987 succeeded on `70bacfe` (2026-11-30), following 46405006863/46405006891 on `ebfbb86` |
+| Workflow action pinning | PASS | Every `uses:` in `.github/workflows` resolves to a 40-character commit SHA (checked 2026-11-30). `.github/dependabot.yml` opens one grouped `github-actions` update PR weekly so pins do not age silently |
+| Dependency review | Configured | `.github/workflows/dependency-review.yml`; PR-only by design. The previous `@v4` ref does not exist upstream (only `v4.x.y` tags), which would have failed the first PR; it is now pinned to the `v4.9.0` commit |
+| CodeQL, Trivy, Gitleaks, dependency audit | Configured | `.github/workflows/security.yml`; green in run 46406023987 |
+| Branch protection on `main` | **BLOCKED** | `GET /repos/Win-Pay/W-Pay/branches/main/protection` returns `403 Resource not accessible by integration` with the current token (rechecked 2026-11-30) |
 | Force-push / deletion protection | **NOT VERIFIED** | Requires the same branch-protection API/UI access |
 | Required reviews / conversation resolution | **NOT VERIFIED** | Same |
 | Required signed commits | **NOT CONFIGURED/VERIFIED** | No signed-commit evidence in this workspace |
 | `production` environment | Exists, unprotected | API reports `protection_rules: []`, `can_admins_bypass: true`, no deployment branch policy |
-| Production secrets | **BLOCKED** | Environment secret names return `403` with the current token; backup run 45158391099 failed because both `DATABASE_URL` and `BACKUP_GPG_PASSPHRASE` are absent |
+| Production secrets | **BLOCKED** | Environment secret names return `403` with the current token; scheduled backup run 46409755454 (`70bacfe`, 2026-11-30) failed for the same reason: `DATABASE_URL` and `BACKUP_GPG_PASSPHRASE` are absent |
 | Contributor issues | PASS | Genuine scoped issues [#1](https://github.com/Win-Pay/W-Pay/issues/1), [#2](https://github.com/Win-Pay/W-Pay/issues/2), [#3](https://github.com/Win-Pay/W-Pay/issues/3) opened; no synthetic activity |
 | Freighter E2E workflow | Configured, manual only | `.github/workflows/freighter-e2e.yml` (`workflow_dispatch`); downloads the official extension, uses a runtime-generated Friendbot wallet, uploads sanitized evidence. Dispatch returns `403` with the current token, so the suite was run locally on 2026-11-23 and passed 5/5 |
 
@@ -41,6 +42,24 @@ Use the job names that GitHub reports, not workflow names:
 
 Dependency review runs only on pull requests. Do not add it as a required check
 for pushes; it would never report.
+
+## Action pinning
+
+Third-party actions are referenced by immutable commit SHA with the original tag
+in a trailing comment (`uses: actions/checkout@<sha> # v4`). To add or bump one:
+
+```bash
+# Resolve the tag to the commit it points at (dereference annotated tags).
+gh api repos/actions/checkout/git/ref/tags/v4 --jq '.object | .type, .sha'
+```
+
+Use the 40-character commit SHA, not an annotated tag object SHA. Then run a
+workflow to confirm it still starts; no permission is needed to update a
+workflow file, but the change must pass the same required checks as any other
+commit. Dependabot's grouped `github-actions` PR is the routine update path.
+
+`dtolnay/rust-toolchain` derives the toolchain name from the ref after `@`, so a
+pinned SHA needs an explicit `with: toolchain: stable`; the CI workflow sets it.
 
 ## Owner runbook: protect `main`
 

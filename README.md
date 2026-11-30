@@ -342,12 +342,12 @@ Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
 | Hosted token handling | forged `alg: none` / `HS384` bearer tokens against `/v1/auth/me` | rejected (403 at the edge, 401 `UNAUTHORIZED` from the API); only HS256-issued tokens are accepted |
 | Hosted frontends | headless Chromium against all three URLs | pages 200, zero CSP violations, no "Backend not configured"; per-request nonce CSP with `'strict-dynamic'`; API calls from each page origin succeed (`health` 200, `csrf` 200, refresh 401 without session) |
 | Hosted contracts | Soroban `getContractData` for each recorded id | 16/16 contract instances live on Testnet |
-| GitHub Actions | CI + Security workflows | green on `ebfbb86` (CI 46405006863, Security 46405006891); 11/11 checks completed, none skipped. The earlier `d59913e` run (46403565296) failed only the Rust audit on a newly published advisory, triaged in `docs/AUDIT.md` |
+| GitHub Actions | CI + Security workflows | green on `70bacfe` (CI 46406023991, Security 46406023987); 11/11 checks completed, none skipped. The earlier `d59913e` run (46403565296) failed only the Rust audit on a newly published advisory, triaged in `docs/AUDIT.md`. Every workflow action is pinned to a commit SHA and kept current by `.github/dependabot.yml` |
 | GitHub governance | branch protection, environment rules, scoped issues | BLOCKED for protection/secrets: the current token gets `403` for branch protection and environment secret names; `production` has no protection rules. Issues #1–#3 are filed; exact owner runbook in [docs/GITHUB_GOVERNANCE.md](docs/GITHUB_GOVERNANCE.md) |
 | Production image smoke | Docker image with `NODE_ENV=production`, read-only rootfs, `cap-drop ALL` | `/v1/health` and `/v1/health/ready` 200; `HttpOnly; Secure; SameSite=None` cookies; refresh rotation/reuse enforced |
 | Testnet RPC re-check | Soroban `getLedgerEntries` + `getTransaction` | 16/16 contract instances exist; 16/16 create txs and the E2E payment tx `SUCCESS` |
 | Dependency audit | `pnpm audit --prod --audit-level=high` | no known production vulnerabilities |
-| Rust audit | `cargo audit --file packages/contracts/Cargo.lock` | 1 transitive advisory (RUSTSEC-2026-0387, no compatible fix); triaged in `docs/AUDIT.md` |
+| Rust audit | `cargo audit --file packages/contracts/Cargo.lock` | 2 triaged advisories (RUSTSEC-2026-0387, unfixable upstream; RUSTSEC-2026-0620, opt-in AVX-512 backend only); both documented in `docs/AUDIT.md` |
 | Database schema | `prisma validate` + `generate` | valid |
 | Backup restore drill | `scripts/db-restore-drill.sh` | 2026-11-23: checksum and `pg_restore --list` TOC verified, all 21 public tables plus `_prisma_migrations` matched, 8 applied migrations matched after AES-256 decryption, 1s restore |
 | PostgreSQL URL regression tests | `pnpm test:scripts` | 9/9 passed: `schema=public` removed; `sslmode`, TLS files, encoded credentials and Neon URLs preserved; malformed input rejected without echoing secrets |

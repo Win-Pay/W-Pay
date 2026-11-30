@@ -24,6 +24,11 @@ fallback). All three frontends were rebuilt with
 `NEXT_PUBLIC_API_URL=https://wpay-api-six.vercel.app` and their bundles were
 inspected to contain that origin.
 
+Re-checked 2026-11-30: the same health endpoints still return 200 with 16/16
+contracts, and `/v1/admin/settlements/automation` still returns **404**, so no
+redeploy has happened since. Do not describe the hosted API as current until
+that route and the settlement metrics exist.
+
 The project also lists a `winpay.com` custom domain. Vercel reports it as
 `misconfigured: true`: the name currently resolves to Cloudflare
 (`104.21.40.37`, `172.67.175.44`) and serves an unrelated PHP site, not this
@@ -35,6 +40,10 @@ Next.js app. To attach it, at the Cloudflare DNS zone for `winpay.com` either:
 
 Then click verify on the domain in the Vercel project. Until the record is
 correct, use the `*.vercel.app` URLs above; do not claim `winpay.com`.
+
+Re-checked 2026-11-30: `winpay.com` and `www.winpay.com` still return `302` to
+`/zh-tw/` from a PHP 8.2.32 origin behind Cloudflare, so the record is unchanged
+and the domain still serves someone else's site.
 
 The `w-pay` team is on the Hobby plan, which only supports daily cron jobs.
 `GET /v1/internal/maintenance` is therefore called by that daily cron and by a
