@@ -638,7 +638,10 @@ The first CI run on the pushed commit (`d59913e`, run 46403565296) failed only
 the `Rust dependency audit` job: a vulnerability advisory published on
 2026-11-29, after SDK 29.0.1 was released, flags `curve25519-dalek` 4.1.3 and
 5.0.0 (RUSTSEC-2026-0620, scalar-multiplication bug in the AVX-512 backend).
-The Security workflow on the same commit (run 46403565481) passed.
+The Security workflow on the same commit (run 46403565481) passed. After the
+triage commit (`ebfbb86`), CI run 46405006863 (7/7 jobs, including the Rust
+audit) and Security run 46405006891 (4/4 jobs) both succeeded, 11 checks in
+total with none skipped.
 
 - The advisory affects only the **explicitly opt-in** AVX-512 backend
   (`--cfg curve25519_dalek_backend="avx512"`, `target_feature=+avx512ifma`, or
@@ -673,21 +676,22 @@ The Security workflow on the same commit (run 46403565481) passed.
 | Browser suite | `pnpm test:browser` | 9/9 Playwright tests passed |
 | Script tests | `pnpm test:scripts` | 9/9 passed |
 | Dependency audit | `pnpm audit --prod --audit-level=high` | no known vulnerabilities |
+| Rust dependency audit | CI run 46405006863 on `ebfbb86` | passed with the documented RUSTSEC-2026-0387 and RUSTSEC-2026-0620 ignores; 11 warnings allowed |
 | Secret scan | `gitleaks detect --config .gitleaks.toml` | 46 commits, no leaks |
 | Encrypted local backup | `db-backup.sh` against local Postgres | custom dump, AES-256, SHA-256 sidecar |
 | Restore drill | `db-restore-drill.sh <backup>.gpg` | scratch restore, all 21 public tables plus `_prisma_migrations` matched, 8 applied migrations, drill passed |
 
 Not run in this environment: the opt-in real-Freighter suite (needs the
-unpacked extension and live Testnet stack), hosted CI beyond the advisory-triage
-follow-up, hosted Vercel deployment/migration, and the production backup
-workflow (its `production` secrets are owner-only). Issue #1 and #3 remain
-closed on the evidence recorded above and in sections 8–10. Issues #2 and #4
-remain blocked on owner credentials/permissions.
+unpacked extension and live Testnet stack), hosted Vercel deployment/migration,
+and the production backup workflow (its `production` secrets are owner-only).
+The change set is pushed and hosted CI/Security are green on it (`ebfbb86`).
+Issue #1 and #3 remain closed on the evidence recorded above and in sections
+8–10. Issues #2 and #4 remain blocked on owner credentials/permissions.
 
 ### Readiness estimates (updated)
 
 | Dimension | Estimate | Reasoning |
 | --- | --- | --- |
-| Drips Wave automated review readiness | **88%** | Local build/typecheck/lint/tests, contract clippy/fmt/WASM, 9 browser tests, audit and secret scan are green, and the highest-severity backend/indexer/contract defects found in this audit are fixed with regression tests. Gap: the advisory triage needs a green CI run; production backup and hosted deployment remain blocked |
-| Human review readiness | **77%** | Net-refund semantics, invoice/payment authorization, indexer replay/concurrency and checkout retry behaviour are now explained and tested, and documentation is updated. Gaps: no independent audit, no multisig ceremony, no production evidence, and the advisory triage is pending hosted CI |
+| Drips Wave automated review readiness | **88%** | Local build/typecheck/lint/tests, contract clippy/fmt/WASM, 9 browser tests, audit and secret scan are green, CI and Security are green on `ebfbb86`, and the highest-severity defects found in this audit are fixed with regression tests. Gaps: production backup and hosted deployment remain blocked; two triaged Rust advisories |
+| Human review readiness | **77%** | Net-refund semantics, invoice/payment authorization, indexer replay/concurrency and checkout retry behaviour are now explained and tested, documentation is updated, and the change set is pushed with green CI. Gaps: no independent audit, no multisig ceremony and no production evidence |
 | Production deployment readiness | **38%** | The code defects are materially reduced, but production migration, backup, key custody, monitoring/PITR and an independent audit remain outstanding |

@@ -314,12 +314,14 @@ keyless OIDC, then verifies signatures before Helm upgrade.
 - Long-running incident drills and chaos scenarios; backup/restore and encrypted
   backup round-trips are automated, but failover RTO/RPO is not measured.
 
-The latest recorded remote green run is code commit `89aa100` (2026-11-22):
-CI run 45074675192 and Security run 45074675203 succeeded, including the Soroban
+The latest recorded remote green run is code commit `ebfbb86` (2026-11-30):
+CI run 46405006863 and Security run 46405006891 succeeded, including the Soroban
 `clippy -D warnings` gate, 142 Rust tests, both resource benchmarks, the WASM
 build, TypeScript workspace, browser wallet flow, indexer/API container builds,
 k6 load test, CodeQL, Trivy, Gitleaks and the dependency audit. All 11 check runs
-completed and none was skipped on push. Dependency review now lives in
+completed and none was skipped on push. The previous commit `d59913e` failed
+only the Rust audit on a newly published AVX-512 advisory, triaged in
+`docs/AUDIT.md`. Dependency review now lives in
 `.github/workflows/dependency-review.yml`, runs only on pull requests (the
 correct trigger for `actions/dependency-review-action`) and will be exercised by
 the next PR rather than appearing as a skipped push check. Image signing runs in
