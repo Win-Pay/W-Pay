@@ -2,19 +2,30 @@ name: Dependency review
 
 # actions/dependency-review-action only supports pull requests, so it lives in
 # its own workflow instead of appearing as a skipped job on every push to main.
+#
+# The GitHub dependency graph does not index pnpm or Cargo lockfiles for this
+# repository (GraphQL dependencyGraphManifests.totalCount == 0 since pnpm
+# workspace manifests are not submitted), so dependency-review-action cannot
+# compare packs. OSV-Scanner reads `pnpm-lock.yaml` and `Cargo.lock` directly,
+# scans both the base and head revisions, and fails the job only on
+# vulnerabilities introduced by the pull request.
 on:
   pull_request:
 
 permissions:
   contents: read
-  pull-requests: write
+  actions: read
+  security-events: write
 
 jobs:
   dependency-review:
     name: Dependency review
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
-        with:
-          fail-on-severity: high
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        -L
+        pnpm-lock.yaml
+        -L
+        packages/contracts/Cargo.lock
+      fail-on-vuln: true
+      upload-sarif: true

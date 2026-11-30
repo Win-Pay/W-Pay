@@ -670,7 +670,7 @@ total with none skipped.
 | TypeScript tests | `pnpm test` with local Postgres and JWT test secret | 23/23 tasks; 291 passed, 2 skipped (api 206, indexer 37, sdk 15, hooks 9, shared 10, e2e 10, database 4) |
 | Contract format | `cargo fmt --all -- --check` | clean |
 | Contract clippy | `cargo clippy --workspace --all-targets -- -D warnings` | clean |
-| Contract tests | `cargo test --workspace` | 142 passed, 0 failed across 18 suites |
+| Contract tests | `cargo test --workspace` | 157 passed, 0 failed across 18 suites (15 regression tests added in section 14) |
 | Contract WASM | `scripts/build-contracts.sh` | 16/16 artifacts, `wasm32v1-none` |
 | API coverage | `pnpm --filter @wpay/api test:coverage` | 88.16% statements, 72.2% branches, 92.57% functions; settlement executor 90.42% |
 | Browser suite | `pnpm test:browser` | 9/9 Playwright tests passed |
@@ -712,9 +712,13 @@ current external state and completes the repository-side work that remained.
   gains an explicit `with: toolchain: stable` because a pinned SHA no longer
   carries the toolchain name in its ref.
 - `actions/dependency-review-action@v4` was a broken reference: that major tag
-  does not exist upstream (only `v4.x.y`). The workflow is now pinned to the
-  `v4.9.0` commit (`2031cfc`), so the first PR will run instead of failing to
-  resolve the action.
+  does not exist upstream (only `v4.x.y`). It was pinned to the `v4.9.0` commit
+  (`2031cfc`), and the first PR showed that the action cannot diff this
+  repository because the dependency graph has no manifests for the pnpm
+  workspace. The `Dependency review` job now delegates to the pinned
+  `google/osv-scanner-action` v2.7.1 PR workflow (`32d3cd4`), which scans
+  `pnpm-lock.yaml` and `packages/contracts/Cargo.lock` on both revisions and
+  fails on newly introduced vulnerabilities (section 14).
 - `.github/dependabot.yml` opens one grouped `github-actions` update PR per week
   so the pins stay current. Workflow YAML parses and every action reference
   resolves to a 40-hex SHA (checked locally 2026-11-30; the next CI run
@@ -775,8 +779,9 @@ recorded evidence.
   manifests for this pnpm workspace, so there is nothing to diff; GitHub lists
   pnpm Dependabot graph jobs and automatic dependency submission as unsupported,
   and this token cannot read or change the repository security settings. The
-  push-time `Dependency audit` job remains the operative vulnerability gate.
-  The check is deliberately not marked required.
+  push-time `Dependency audit` job remains the operative gate on `main`. The
+  check was deliberately not marked required at that point; section 14 replaces
+  the action with an OSV-Scanner lockfile diff.
 
 ### Readiness estimates (unchanged by this pass)
 
@@ -785,3 +790,55 @@ recorded evidence.
 | Drips Wave automated review readiness | **88%** | Workflow actions are now immutable and the broken dependency-review ref is fixed, but the largest gaps (hosted deployment/migration, production backup, contract redeploy) are credential-bound |
 | Human review readiness | **77%** | Evidence and documentation are current; independent audit, multisig ceremony and production evidence are still absent |
 | Production deployment readiness | **38%** | Unchanged: no production migration, backup, key custody, PITR or audit |
+
+## 14. Update — 2026-11-30 OSV dependency review and contract regression coverage
+
+### Dependency review
+
+- The dependency graph remains empty for the pnpm workspace
+  (`dependencyGraphManifests.totalCount = 0`; SBOM `404`), so
+  `actions/dependency-review-action` has nothing to compare even after the ref
+  fix. GitHub documents pnpm Dependabot graph jobs and automatic dependency
+  submission as unsupported, and this token cannot change repository settings.
+- `.github/workflows/dependency-review.yml` now calls
+  `google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml`,
+  pinned to commit `32d3cd482bdadfb38b186c0ad1b031902d55d932` (v2.7.1). The
+  reusable workflow scans the base and PR revisions and fails the job on
+  vulnerabilities the PR introduces; it also uploads SARIF to code scanning and
+  keeps JSON artifacts. It reads `pnpm-lock.yaml` and
+  `packages/contracts/Cargo.lock` directly, so it does not use the dependency
+  graph.
+- The job keeps the check name `Dependency review`. If a scan fails to complete,
+  the upstream workflow verifies that no results file was written and fails
+  rather than reporting a clean diff, so a broken scan cannot pass silently.
+- PR validation evidence is recorded in section 14.1 once the run completes.
+
+### Contract regression tests
+
+Fifteen behaviour tests were added; the suite is now 157 tests (155 behaviour +
+2 resource benchmarks):
+
+- PaymentRouter: privileged setters and `set_paused` reject non-admins; unknown
+  payment and non-positive refunds are rejected; a suspended merchant cannot
+  create payments; the 64-byte memo limit is inclusive; payment ids increment
+  without gaps.
+- RefundManager: non-positive requests rejected; unknown refund ids return
+  `NotFound`; an over-length rejection reason leaves the request pending; a
+  rotated settlement wallet takes over decision authority and receives the
+  funds (the old wallet is refused); the exact remaining net proceeds can be
+  requested after a partial refund while one stroop more is rejected.
+- MerchantRegistry: unknown ids return `NotFound` for approve/suspend/reactivate;
+  only the owner can close; suspend/reactivate require `Operator`; a suspended
+  merchant cannot be approved again; the fee cap and 64-byte name limit are
+  inclusive.
+
+No contract source changed, so the WASM hashes and the Testnet redeploy gap in
+section 13 are unchanged. `cargo fmt --check`, `cargo clippy --all-targets -D
+warnings` and the full workspace test suite pass locally (157 tests). The
+TypeScript matrix is unchanged: 291 passed, 2 skipped with local PostgreSQL and
+all 8 migrations, plus green build/typecheck/lint.
+
+Readiness estimates are unchanged: the dependency-review work is repository-side
+and does not move the production blockers (hosted migration/redeploy, production
+backup/restore, contract redeploy, protected environment), which remain
+owner-credential-bound.

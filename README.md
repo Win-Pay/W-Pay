@@ -152,7 +152,7 @@ redeploying them needs `SOROBAN_SOURCE_SECRET` and
 
 | Area | State |
 | --- | --- |
-| 16 Soroban contracts | Implemented in Rust, 142 tests (140 behaviour + 2 resource benchmarks), builds to `wasm32v1-none`; **all 16 deployed to Testnet** |
+| 16 Soroban contracts | Implemented in Rust, 157 tests (155 behaviour + 2 resource benchmarks), builds to `wasm32v1-none`; **all 16 deployed to Testnet** |
 | REST API (NestJS) | Implemented and hosted on Vercel: auth with HttpOnly refresh cookies, CSRF headers, rotating tokens and per-account lockout, merchants, payments, invoices, escrows, refunds, subscriptions, settlements, treasury, webhooks, analytics, audit, health, metrics; 206 tests including real Postgres integration |
 | Database (Postgres + Prisma) | Schema, 8 migrations (including refresh-token families, indexer cursor and settlement automation), client, seed; transactions and rollbacks covered by integration tests; hosted on Neon with 7 migrations applied, 0008 pending |
 | Indexer | Soroban RPC event ingestion with durable cursors, idempotent persistence, checkpoints, dead-letter retry with admin visibility, historical replay and consistency reporting, health/metrics, payment/refund/escrow/settlement projections — implemented; runs as a 15-minute GitHub Actions + daily Vercel cron catch-up, **not** as a 5-second worker |
@@ -301,7 +301,7 @@ Contracts:
 
 ```bash
 rustup target add wasm32v1-none
-pnpm contracts:test             # 142 tests across 18 suites
+pnpm contracts:test             # 157 tests across 18 suites
 pnpm contracts:build            # 16 WASM artifacts
 ```
 
@@ -311,7 +311,7 @@ Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Contract tests | `pnpm contracts:test` | 142 passed, 0 failed (18 suites) |
+| Contract tests | `pnpm contracts:test` | 157 passed, 0 failed (18 suites) |
 | Contract WASM build | `pnpm contracts:build` | 16/16 artifacts, `wasm32v1-none`; deployment-time hashes are recorded in `deployments/*.json`. The 2026-11-30 rebuild differs for the three changed contracts (PaymentRouter, RefundManager, MerchantRegistry), so those on-chain instances still run the pre-fix code until redeployed |
 | Testnet deployment | `node scripts/deploy-testnet.cjs` | 16 contracts, all upload/create txs `SUCCESS` (2026-11-12 deployment record) |
 | Testnet E2E payment | `node scripts/e2e-testnet.cjs` | payment 1 `Settled`, balances and event verified |

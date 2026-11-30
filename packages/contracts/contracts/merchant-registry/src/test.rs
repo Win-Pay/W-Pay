@@ -187,3 +187,115 @@ fn paused_registry_blocks_registration() {
         Err(Ok(Error::Paused))
     );
 }
+
+#[test]
+fn unknown_merchant_lifecycle_calls_are_not_found() {
+    let (_env, client, admin) = setup();
+    client.grant_role(&admin, &Role::Operator, &admin);
+    assert_eq!(client.try_approve(&admin, &404), Err(Ok(Error::NotFound)));
+    assert_eq!(client.try_suspend(&admin, &404), Err(Ok(Error::NotFound)));
+    assert_eq!(
+        client.try_reactivate(&admin, &404),
+        Err(Ok(Error::NotFound))
+    );
+}
+
+#[test]
+fn only_owner_can_close() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    let id = client.register(&owner, &Address::generate(&env), &name(&env), &100);
+    assert_eq!(
+        client.try_close(&Address::generate(&env), &id),
+        Err(Ok(Error::Unauthorized))
+    );
+    client.close(&owner, &id);
+    assert_eq!(client.get(&id).status, MerchantStatus::Closed);
+}
+
+#[test]
+fn operator_role_required_for_suspend_and_reactivate() {
+    let (env, client, _admin) = setup();
+    let id = client.register(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &name(&env),
+        &100,
+    );
+    let stranger = Address::generate(&env);
+    assert_eq!(
+        client.try_suspend(&stranger, &id),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        client.try_reactivate(&stranger, &id),
+        Err(Ok(Error::Unauthorized))
+    );
+}
+
+#[test]
+fn suspended_merchant_cannot_be_approved_again() {
+    let (env, client, admin) = setup();
+    let id = client.register(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &name(&env),
+        &100,
+    );
+    client.grant_role(&admin, &Role::Operator, &admin);
+    client.approve(&admin, &id);
+    client.suspend(&admin, &id);
+    assert_eq!(
+        client.try_approve(&admin, &id),
+        Err(Ok(Error::InvalidState))
+    );
+}
+
+#[test]
+fn fee_cap_and_name_length_boundaries_are_inclusive() {
+    let (env, client, _admin) = setup();
+
+    // Exactly the cap is accepted; one basis point more is not.
+    let at_cap = client.register(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &name(&env),
+        &MAX_FEE_BPS,
+    );
+    assert_eq!(client.get(&at_cap).fee_bps, MAX_FEE_BPS);
+    assert_eq!(
+        client.try_register(
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &name(&env),
+            &(MAX_FEE_BPS + 1)
+        ),
+        Err(Ok(Error::LimitExceeded))
+    );
+
+    // A 64-byte name is accepted; 65 bytes is rejected.
+    let max_name = String::from_str(
+        &env,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    );
+    assert_eq!(max_name.len(), MAX_NAME_LEN);
+    client.register(
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &max_name,
+        &100,
+    );
+    let over_name = String::from_str(
+        &env,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    );
+    assert_eq!(
+        client.try_register(
+            &Address::generate(&env),
+            &Address::generate(&env),
+            &over_name,
+            &100
+        ),
+        Err(Ok(Error::InvalidInput))
+    );
+}

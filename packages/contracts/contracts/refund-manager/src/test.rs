@@ -10,11 +10,13 @@ struct World {
     env: Env,
     refunds: RefundManagerClient<'static>,
     router: PaymentRouterClient<'static>,
+    registry: MerchantRegistryClient<'static>,
     token: Address,
     payer: Address,
     owner: Address,
     admin: Address,
     settlement: Address,
+    merchant_id: u64,
     payment_id: u64,
     refunds_id: Address,
 }
@@ -69,11 +71,13 @@ fn world() -> World {
         env,
         refunds,
         router,
+        registry,
         token,
         payer,
         owner,
         admin,
         settlement,
+        merchant_id,
         payment_id,
         refunds_id: refund_id,
     }
@@ -254,4 +258,104 @@ fn refund_manager_holds_router_operator_role() {
     let w = world();
     assert!(w.router.has_role(&Role::Operator, &w.refunds_id));
     let _ = &w.admin;
+}
+
+#[test]
+fn request_amount_must_be_positive() {
+    let w = world();
+    assert_eq!(
+        w.refunds
+            .try_request(&w.payer, &w.payment_id, &0, &string(&w.env, "x")),
+        Err(Ok(Error::InvalidInput))
+    );
+    assert_eq!(
+        w.refunds
+            .try_request(&w.payer, &w.payment_id, &(-1), &string(&w.env, "x")),
+        Err(Ok(Error::InvalidInput))
+    );
+}
+
+#[test]
+fn unknown_refund_is_not_found() {
+    let w = world();
+    assert_eq!(
+        w.refunds.try_approve(&w.settlement, &9_999),
+        Err(Ok(Error::NotFound))
+    );
+    assert_eq!(
+        w.refunds
+            .try_reject(&w.settlement, &9_999, &string(&w.env, "x")),
+        Err(Ok(Error::NotFound))
+    );
+}
+
+#[test]
+fn reject_reason_length_is_bounded() {
+    let w = world();
+    let id = w
+        .refunds
+        .request(&w.payer, &w.payment_id, &100, &string(&w.env, "x"));
+    let long = String::from_str(
+        &w.env,
+        "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789a",
+    );
+    assert_eq!(
+        w.refunds.try_reject(&w.settlement, &id, &long),
+        Err(Ok(Error::InvalidInput))
+    );
+    // A rejected request must remain pending so it can be decided correctly.
+    assert_eq!(w.refunds.get(&id).status, RefundStatus::Pending);
+    assert_eq!(w.refunds.pending_count(), 1);
+}
+
+#[test]
+fn refunds_follow_the_current_settlement_wallet() {
+    let w = world();
+    let id = w
+        .refunds
+        .request(&w.payer, &w.payment_id, &1_000, &string(&w.env, "rotate"));
+
+    let rotated = Address::generate(&w.env);
+    w.registry
+        .update_settlement(&w.owner, &w.merchant_id, &rotated);
+
+    // The wallet that held the funds no longer decides refunds.
+    assert_eq!(
+        w.refunds.try_approve(&w.settlement, &id),
+        Err(Ok(Error::Unauthorized))
+    );
+
+    // Funds follow the rotation; the current wallet can approve and pay out.
+    let token = TokenClient::new(&w.env, &w.token);
+    token.transfer(&w.settlement, &rotated, &9_800);
+    w.refunds.approve(&rotated, &id);
+    assert_eq!(w.refunds.get(&id).status, RefundStatus::Approved);
+    assert_eq!(token.balance(&rotated), 8_800);
+    assert_eq!(token.balance(&w.payer), 91_000);
+}
+
+#[test]
+fn request_boundary_after_partial_refund() {
+    let w = world();
+    let first = w
+        .refunds
+        .request(&w.payer, &w.payment_id, &4_000, &string(&w.env, "first"));
+    w.refunds.approve(&w.settlement, &first);
+
+    // 5_800 of the 9_800 net proceeds remain refundable.
+    assert_eq!(
+        w.refunds
+            .try_request(&w.payer, &w.payment_id, &5_801, &string(&w.env, "over")),
+        Err(Ok(Error::LimitExceeded))
+    );
+    let second = w
+        .refunds
+        .request(&w.payer, &w.payment_id, &5_800, &string(&w.env, "rest"));
+    w.refunds.approve(&w.settlement, &second);
+    assert_eq!(w.refunds.get(&second).status, RefundStatus::Approved);
+    assert_eq!(w.refunds.pending_count(), 0);
+    assert_eq!(
+        w.router.get_payment(&w.payment_id).status,
+        payment_router::PaymentStatus::Refunded
+    );
 }

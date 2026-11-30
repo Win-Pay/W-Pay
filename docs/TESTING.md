@@ -6,10 +6,14 @@
 pnpm contracts:test
 ```
 
-142 tests across 18 test binaries run on the Soroban test host: 140 behaviour
+157 tests across 18 test binaries run on the Soroban test host: 155 behaviour
 tests plus two `WPAY_BENCH` resource tests (payment creation and a 20-entry
 settlement execution). They cover access control, pause behaviour, state
-transitions, fee math, overflow, nested auth, and cross-contract calls.
+transitions, fee math, overflow, nested auth, unknown records, boundary
+amounts/lengths and cross-contract calls. The PaymentRouter, RefundManager and
+MerchantRegistry suites include regression cases for unauthorized admin setters,
+refund decisions from a rotated settlement wallet, duplicate/terminal
+transitions, fee/name/memo limits and non-positive refund requests.
 Snapshot files under `test_snapshots/` record ledger/auth intersections for key
 scenarios.
 
@@ -316,14 +320,14 @@ keyless OIDC, then verifies signatures before Helm upgrade.
 
 The latest recorded remote green run is code commit `43349d1` (2026-11-30):
 CI run 46410992127 and Security run 46410992116 succeeded, including the Soroban
-`clippy -D warnings` gate, 142 Rust tests, both resource benchmarks, the WASM
-build, TypeScript workspace, browser wallet flow, indexer/API container builds,
-k6 load test, CodeQL, Trivy, Gitleaks and the dependency audit. All 11 check runs
-completed and none was skipped on push. This is also the first run with every
-workflow action pinned to a commit SHA. The previous commit `d59913e` failed
-only the Rust audit on a newly published AVX-512 advisory, triaged in
-`docs/AUDIT.md`. Dependency review now lives in
-`.github/workflows/dependency-review.yml`, runs only on pull requests (the
-correct trigger for `actions/dependency-review-action`) and will be exercised by
-the next PR rather than appearing as a skipped push check. Image signing runs in
-the deploy workflow and was not executed.
+`clippy -D warnings` gate, the then-current 142 Rust tests, both resource
+benchmarks, the WASM build, TypeScript workspace, browser wallet flow,
+indexer/API container builds, k6 load test, CodeQL, Trivy, Gitleaks and the
+dependency audit. All 11 check runs completed and none was skipped on push. That
+run was the first with every workflow action pinned to a commit SHA. The current
+tree adds 15 contract regression tests (157 total) and replaces the blocked
+dependency-review action with the pinned OSV-Scanner PR workflow, so the next
+recorded run supersedes the counts above. Dependency review still runs only on
+pull requests; the workflow is exercised by PR rather than appearing as a
+skipped push check. Image signing runs in the deploy workflow and was not
+executed.

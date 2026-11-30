@@ -250,6 +250,123 @@ fn uninitialized_dependencies_are_explicit_errors() {
     assert!(result.is_err());
 }
 
+#[test]
+fn suspended_merchant_is_rejected() {
+    let w = world();
+    let admin = w.admin.clone();
+    w.registry.suspend(&admin, &w.merchant_id);
+    assert_eq!(
+        w.router.try_create_payment(
+            &w.payer,
+            &w.merchant_id,
+            &w.token,
+            &1_000,
+            &string(&w.env, "")
+        ),
+        Err(Ok(Error::InvalidState))
+    );
+}
+
+#[test]
+fn privileged_setters_require_admin() {
+    let w = world();
+    let stranger = Address::generate(&w.env);
+    let target = Address::generate(&w.env);
+    assert_eq!(
+        w.router.try_set_treasury(&stranger, &target),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        w.router.try_set_registry(&stranger, &target),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        w.router.try_set_fee_manager(&stranger, &target),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        w.router.try_grant_role(&stranger, &Role::Operator, &target),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        w.router.try_set_paused(&stranger, &true),
+        Err(Ok(Error::Unauthorized))
+    );
+}
+
+#[test]
+fn refund_rejects_unknown_payment_and_non_positive_amounts() {
+    let w = world();
+    let admin = w.admin.clone();
+    w.router.grant_role(&admin, &Role::Operator, &admin);
+    let id = w.router.create_payment(
+        &w.payer,
+        &w.merchant_id,
+        &w.token,
+        &1_000,
+        &string(&w.env, ""),
+    );
+    assert_eq!(
+        w.router.try_record_refund(&admin, &9_999, &1),
+        Err(Ok(Error::NotFound))
+    );
+    assert_eq!(
+        w.router.try_record_refund(&admin, &id, &0),
+        Err(Ok(Error::InvalidInput))
+    );
+    assert_eq!(
+        w.router.try_record_refund(&admin, &id, &(-1)),
+        Err(Ok(Error::InvalidInput))
+    );
+}
+
+#[test]
+fn memo_limit_is_inclusive() {
+    let w = world();
+    let at_limit = string(
+        &w.env,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    );
+    assert_eq!(at_limit.len(), MAX_MEMO_LEN);
+    assert!(w
+        .router
+        .try_create_payment(&w.payer, &w.merchant_id, &w.token, &100, &at_limit)
+        .is_ok());
+
+    let over_limit = string(
+        &w.env,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    );
+    assert_eq!(
+        w.router
+            .try_create_payment(&w.payer, &w.merchant_id, &w.token, &100, &over_limit),
+        Err(Ok(Error::InvalidInput))
+    );
+}
+
+#[test]
+fn payment_ids_increment_without_gaps() {
+    let w = world();
+    let first = w.router.create_payment(
+        &w.payer,
+        &w.merchant_id,
+        &w.token,
+        &100,
+        &string(&w.env, "one"),
+    );
+    let second = w.router.create_payment(
+        &w.payer,
+        &w.merchant_id,
+        &w.token,
+        &200,
+        &string(&w.env, "two"),
+    );
+    assert_eq!(first, 1);
+    assert_eq!(second, 2);
+    assert_eq!(w.router.next_payment_id(), 3);
+    assert_eq!(w.router.get_payment(&second).id, second);
+}
+
 /// Local host metering for the core money path. Run with:
 /// cargo test -p payment-router payment_resource_usage -- --nocapture
 /// These are modelled host resources, not network fees; see docs/TESTING.md.

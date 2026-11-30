@@ -9,7 +9,7 @@ and the exact owner steps. It does not claim that protections are enabled.
 | --- | --- | --- |
 | CI on `main` | PASS | CI run 46410992127 and Security run 46410992116 succeeded on `43349d1` (2026-11-30), the first run with every action pinned to a commit SHA; earlier green runs 46406023991/46406023987 on `70bacfe` |
 | Workflow action pinning | PASS | Every `uses:` in `.github/workflows` resolves to a 40-character commit SHA (checked 2026-11-30). `.github/dependabot.yml` opens one grouped `github-actions` update PR weekly so pins do not age silently |
-| Dependency review | **BLOCKED (graph empty)** | The broken `@v4` ref is fixed (pinned to `v4.9.0`, `2031cfc`), but the job still fails on PR [#5](https://github.com/Win-Pay/W-Pay/pull/5) (run 46411349469) with `403` from the dependency-graph diff API. GraphQL reports `dependencyGraphManifests.totalCount = 0`, so there is nothing to diff. The existing `Dependency audit` (`pnpm audit --prod`) job covers the same vulnerability scope meanwhile. Do not add it as a required check until it can run |
+| Dependency review | **Configured (OSV-Scanner)** | `actions/dependency-review-action` cannot run because the dependency graph has no manifests for this pnpm workspace (see below). The job now calls the pinned `google/osv-scanner-action` v2.7.1 PR workflow (`32d3cd4`), which scans `pnpm-lock.yaml` and `packages/contracts/Cargo.lock` on both the base and head revisions and fails only on vulnerabilities introduced by the pull request |
 | CodeQL, Trivy, Gitleaks, dependency audit | Configured | `.github/workflows/security.yml`; green in run 46406023987 |
 | Branch protection on `main` | **BLOCKED** | `GET /repos/Win-Pay/W-Pay/branches/main/protection` returns `403 Resource not accessible by integration` with the current token (rechecked 2026-11-30) |
 | Force-push / deletion protection | **NOT VERIFIED** | Requires the same branch-protection API/UI access |
@@ -43,17 +43,25 @@ Use the job names that GitHub reports, not workflow names:
 Dependency review runs only on pull requests. Do not add it as a required check
 for pushes; it would never report.
 
-The dependency-review job currently fails before it reaches this repository's
-code: the dependency graph has no manifests for the pnpm workspace (GraphQL
-`dependencyGraphManifests.totalCount` is `0`, and the SBOM endpoint returns
-`404`). GitHub lists pnpm static analysis as supported but Dependabot graph jobs
-and automatic dependency submission as unsupported for pnpm, and the current
-token cannot read or change the repository's security settings. The owner should
-confirm **Settings > Code security > Dependency graph** is enabled and re-run the
-check on a pull request; if the graph stays empty for `pnpm-lock.yaml`, this is a
-platform limitation rather than a repository misconfiguration. `Dependency audit`
-(`pnpm audit --prod --audit-level=high`) runs on every push and is the operative
-vulnerability gate in the meantime.
+`actions/dependency-review-action` cannot diff this repository: GraphQL reports
+`dependencyGraphManifests.totalCount = 0` (the SBOM endpoint returns `404`), and
+GitHub lists pnpm Dependabot graph jobs and automatic dependency submission as
+unsupported for pnpm workspaces. The `Dependency review` job therefore delegates
+to `google/osv-scanner-action` v2.7.1, pinned to commit
+`32d3cd482bdadfb38b186c0ad1b031902d55d932`. That reusable workflow scans the
+base and head revisions of the pull request with OSV-Scanner and fails the job
+when the head introduces a vulnerability the base did not have (existing
+findings are reported but do not block, matching dependency-review semantics).
+It reads the lockfiles directly, so it does not depend on the dependency graph.
+
+The scan covers `pnpm-lock.yaml` and `packages/contracts/Cargo.lock`. If a new
+lockfile is added, add it to `scan-args` in
+`.github/workflows/dependency-review.yml`; otherwise that ecosystem would be
+silently unscanned. The push-time `Dependency audit`
+(`pnpm audit --prod --audit-level=high`) and the Rust audit remain the operative
+gates on `main`. If the owner later enables a working dependency graph for pnpm,
+the original action can be restored; until then this is the supported
+alternative rather than a skipped or silently green check.
 
 ## Action pinning
 
