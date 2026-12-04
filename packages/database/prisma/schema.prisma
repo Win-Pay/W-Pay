@@ -156,6 +156,7 @@ model Merchant {
   settlementWindows SettlementWindow[]
   settlementEntries SettlementEntry[]
   notifications     Notification[]
+  paymentLinks      PaymentLink[]
 
   @@index([status])
   @@index([createdAt])
@@ -212,14 +213,41 @@ model Invoice {
   contractPaymentId BigInt?
   txHash            String?
   customerEmail     String?
+  paymentLinkId     String?
   createdAt         DateTime      @default(now())
 
-  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
-  payment  Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  merchant    Merchant     @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  payment     Payment?     @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  paymentLink PaymentLink? @relation(fields: [paymentLinkId], references: [id], onDelete: SetNull)
 
   @@index([merchantId, status])
   @@index([dueAt, status])
   @@index([contractPaymentId])
+  @@index([paymentLinkId])
+}
+
+/// A reusable checkout URL. Redeeming it issues a fresh invoice so each payer
+/// gets an independent payment/intent and the link itself never holds funds.
+model PaymentLink {
+  id          String    @id @default(cuid())
+  merchantId  String
+  slug        String    @unique
+  token       String
+  amount      BigInt
+  memo        String?
+  description String?
+  active      Boolean   @default(true)
+  expiresAt   DateTime?
+  maxUses     Int?
+  uses        Int       @default(0)
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  merchant Merchant  @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  invoices Invoice[]
+
+  @@index([merchantId, createdAt])
 }
 
 model Escrow {

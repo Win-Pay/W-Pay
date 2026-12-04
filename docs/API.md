@@ -139,10 +139,42 @@ status when the contract event arrives. Reactivation uses
 The public invoice view intentionally omits customer email, payment ids and
 merchant-internal fields, but includes what checkout needs to disclose the
 payment: `merchantName`, `merchantWebsite`, `merchantDescription`, `feeBps`,
-`fee` and `net` (merchant proceeds). `fee` is deducted from the invoice amount;
-the payer signs a transfer of the full `amount`. Confirmation verifies the
-envelope, memo, contract arguments and emitted event before the invoice becomes
-`PAID`; a client-supplied hash alone is never sufficient.
+`fee` and `net` (merchant proceeds). It also carries `asset` — the registry
+entry for the invoice token — so a checkout can show the asset **code, issuer,
+network and verification status** instead of a bare contract id. `paymentLinkId`
+is set when the invoice came from a payment link. `fee` is deducted from the
+invoice amount; the payer signs a transfer of the full `amount`. Confirmation
+verifies the envelope, memo, contract arguments and emitted event before the
+invoice becomes `PAID`; a client-supplied hash alone is never sufficient.
+
+### Payment links
+| Method | Path | Description |
+| --- | --- | --- |
+| POST | `/payment-links` | Create a reusable checkout link |
+| GET | `/payment-links` | List (merchant-scoped) |
+| GET | `/payment-links/:id` | Detail |
+| PATCH | `/payment-links/:id` | Pause/resume, or change description, expiry, max uses |
+| GET | `/payment-links/public/:slug` | Public link view (no auth) with resolved asset |
+| POST | `/payment-links/public/:slug/redeem` | Issue a fresh invoice for this payer (no auth) |
+
+A link stores `token`, `amount`, optional `expiresAt` and `maxUses`. Redeeming
+atomically increments `uses` and creates a normal `OPEN` invoice, so the existing
+intent, verification and webhook paths are unchanged. The redemption counter is
+claimed with a conditional update, so concurrent requests cannot exceed
+`maxUses`. Without a link expiry the issued invoice is valid for 24 hours.
+`token` must be `native` or a Stellar Asset Contract id (`C...`); classic issuer
+accounts cannot be paid through Soroban and are rejected with `400`.
+
+### Assets
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/assets` | Curated assets for the configured network (no auth) |
+| GET | `/assets?code=USDC` | Filter by asset code |
+| GET | `/assets?token=native` | Resolve one token to `{code, issuer, network, verified, …}` |
+
+Unknown tokens are returned with `code: null`, `verified: false` and
+`riskLevel: "high"` rather than being guessed. The checkout must never present
+an unregistered contract as a known asset.
 
 ### Escrows
 | Method | Path | Description |

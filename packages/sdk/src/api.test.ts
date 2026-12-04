@@ -145,6 +145,30 @@ describe("WPayApi", () => {
     expect(String(url)).toBe("https://api.wpay.test/v1/analytics/overview?merchantId=m_1");
   });
 
+  it("redeems a payment link and returns the public invoice", async () => {
+    const { api, fetchImpl } = client(() =>
+      jsonResponse({ number: "INV-202612-A1B2C3", status: "OPEN" }),
+    );
+    const invoice = await api.paymentLinks.redeem("pay-abc123");
+    expect(invoice.number).toBe("INV-202612-A1B2C3");
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(String(url)).toBe(
+      "https://api.wpay.test/v1/payment-links/public/pay-abc123/redeem",
+    );
+    expect(init?.method).toBe("POST");
+  });
+
+  it("lists assets with an optional token filter", async () => {
+    const { api, fetchImpl } = client(() =>
+      jsonResponse({ network: "testnet", items: [] }),
+    );
+    const response = await api.assets.list({ token: "native" });
+    expect(response.network).toBe("testnet");
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(init?.method).toBe("GET");
+    expect(String(url)).toBe("https://api.wpay.test/v1/assets?token=native");
+  });
+
   it("exposes health", async () => {
     const { api } = client(() =>
       jsonResponse({

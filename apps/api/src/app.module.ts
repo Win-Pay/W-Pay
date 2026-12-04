@@ -15,6 +15,8 @@ import { AuthModule } from "./modules/auth";
 import { MerchantsModule } from "./modules/merchants";
 import { PaymentsModule } from "./modules/payments";
 import { InvoicesModule } from "./modules/invoices";
+import { AssetsModule } from "./modules/assets";
+import { PaymentLinksModule } from "./modules/payment-links";
 import { OperationsModule } from "./modules/operations";
 import { PlatformModule } from "./modules/platform";
 import { SettlementModule } from "./settlement.controller";
@@ -47,6 +49,8 @@ export class CoreModule {}
     MerchantsModule,
     PaymentsModule,
     InvoicesModule,
+    AssetsModule,
+    PaymentLinksModule,
     OperationsModule,
     PlatformModule,
     SettlementModule,

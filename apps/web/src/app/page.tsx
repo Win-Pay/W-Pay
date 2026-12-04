@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { PublicInvoiceRecord } from "@wpay/types";
+import type { AssetRecord, PublicInvoiceRecord, PublicPaymentLinkRecord } from "@wpay/types";
 import { transactionHashFromXdr } from "@wpay/sdk";
 import { Alert, Badge, Brand, Button, Card, Field, Input, statusTone } from "@wpay/ui";
 import {
@@ -19,6 +19,24 @@ function shortAddress(address: string): string {
 
 function assetLabel(token: string): string {
   return token === "native" ? "XLM" : shortAddress(token);
+}
+
+/** Asset code, issuer and network — never a ticker inferred from a contract id. */
+function AssetSummary({ asset }: { asset: AssetRecord }): React.ReactElement {
+  if (!asset.code) {
+    return (
+      <span>
+        Unverified asset · {shortAddress(asset.token)} · {asset.network}
+      </span>
+    );
+  }
+  return (
+    <span>
+      {asset.code}
+      {asset.issuer ? ` · issuer ${shortAddress(asset.issuer)}` : " · native"} · {asset.network}
+      {asset.verified ? "" : " · unverified"}
+    </span>
+  );
 }
 
 function formatDate(value: string | null): string {
@@ -48,6 +66,7 @@ export default function CheckoutPage(): React.ReactElement {
   const { api } = session;
   const [number, setNumber] = useState("");
   const [invoice, setInvoice] = useState<PublicInvoiceRecord | null>(null);
+  const [link, setLink] = useState<PublicPaymentLinkRecord | null>(null);
   const [wallet, setWallet] = useState<string | null>(null);
   const walletProvider = useRef<FreighterLike | null>(null);
   const [networkPassphrase, setNetworkPassphrase] = useState<string | null>(null);
@@ -94,14 +113,49 @@ export default function CheckoutPage(): React.ReactElement {
     await lookupNumber(number);
   }
 
-  // The extension and merchant apps link here with ?invoice=NUMBER.
+  // The extension and merchant apps link here with ?invoice=NUMBER, and
+  // payment links use ?link=SLUG. A link is only redeemed when the payer
+  // explicitly continues, so prefetching never burns a limited redemption.
   useEffect(() => {
-    const preset = new URLSearchParams(window.location.search).get("invoice");
-    if (!preset) return;
-    setNumber(preset);
-    void lookupNumber(preset);
+    const params = new URLSearchParams(window.location.search);
+    const preset = params.get("invoice");
+    if (preset) {
+      setNumber(preset);
+      void lookupNumber(preset);
+      return;
+    }
+    const slug = params.get("link");
+    if (!slug) return;
+    setBusy(true);
+    api.paymentLinks
+      .public(slug)
+      .then((found) => {
+        setLink(found);
+        setError(found.redeemable ? null : "This payment link is no longer accepting payments.");
+      })
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : "payment link lookup failed"),
+      )
+      .finally(() => setBusy(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function redeemLink(): Promise<void> {
+    if (!link) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await api.paymentLinks.redeem(link.slug);
+      setInvoice(created);
+      setNumber(created.number);
+      setLink(null);
+      window.history.replaceState(null, "", `?invoice=${encodeURIComponent(created.number)}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not start checkout");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function connect(): Promise<void> {
     setError(null);
@@ -285,6 +339,66 @@ export default function CheckoutPage(): React.ReactElement {
         </form>
       </Card>
 
+      {link && !invoice ? (
+        <div className="checkout-gap">
+          <Card>
+            <div className="checkout-merchant">
+              <div className="checkout-avatar" aria-hidden>
+                {(link.merchantName ?? "W").slice(0, 1).toUpperCase()}
+              </div>
+              <div>
+                <div className="wp-label">Paying</div>
+                <strong>{link.merchantName}</strong>
+                {link.merchantWebsite ? (
+                  <div>
+                    <a href={link.merchantWebsite} target="_blank" rel="noreferrer noopener">
+                      {link.merchantWebsite}
+                    </a>
+                  </div>
+                ) : null}
+                {link.description ? <p className="wp-muted">{link.description}</p> : null}
+              </div>
+              <Badge tone={link.redeemable ? "neutral" : "danger"}>
+                {link.redeemable ? "Payment link" : "Unavailable"}
+              </Badge>
+            </div>
+
+            <div className="checkout-amount-row">
+              <div>
+                <div className="wp-label">Amount due</div>
+                <div className="checkout-amount">{formatAmount(link.amount)}</div>
+                <div className="wp-muted">
+                  <AssetSummary asset={link.asset} />
+                </div>
+              </div>
+              <div className="checkout-meta">
+                {link.expiresAt ? (
+                  <div>
+                    <span className="wp-label">Expires</span>
+                    <span>{formatDate(link.expiresAt)}</span>
+                  </div>
+                ) : null}
+                {link.maxUses !== null ? (
+                  <div>
+                    <span className="wp-label">Remaining</span>
+                    <span>{Math.max(link.maxUses - link.uses, 0)} / {link.maxUses}</span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="checkout-actions">
+              <Button onClick={redeemLink} loading={busy} disabled={!link.redeemable || busy}>
+                Continue to payment
+              </Button>
+            </div>
+            <p className="wp-muted">
+              Continuing creates an invoice for this payment, valid for 24 hours.
+            </p>
+          </Card>
+        </div>
+      ) : null}
+
       {error ? (
         <div className="checkout-gap">
           <Alert tone="error">{error}</Alert>
@@ -333,7 +447,12 @@ export default function CheckoutPage(): React.ReactElement {
                 <div className="wp-label">Amount due</div>
                 <div className="checkout-amount">{formatAmount(invoice.amount)}</div>
                 <div className="wp-muted">
-                  {assetLabel(invoice.token)} · {invoice.number}
+                  {invoice.asset ? (
+                    <AssetSummary asset={invoice.asset} />
+                  ) : (
+                    assetLabel(invoice.token)
+                  )}{" "}
+                  · {invoice.number}
                 </div>
               </div>
               <div className="checkout-meta">

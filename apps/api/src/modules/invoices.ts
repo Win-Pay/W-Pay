@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  Inject,
   ConflictException,
   Controller,
   Get,
@@ -24,12 +25,13 @@ import {
   type PublicInvoiceRecord,
   type TransactionIntent,
 } from "@wpay/types";
-import { clampPageSize, splitAmount } from "@wpay/config";
+import { clampPageSize, describeAsset, splitAmount } from "@wpay/config";
 import { encodeCursor } from "@wpay/shared";
 import { Prisma } from "@wpay/database";
 import { PrismaService } from "../prisma.service";
 import { SorobanService } from "../soroban.service";
 import { AuditService } from "../audit.service";
+import { APP_CONFIG, type AppConfig } from "../config";
 import {
   CurrentUser,
   Public,
@@ -76,7 +78,7 @@ export function toInvoiceRecord(row: InvoiceRow): InvoiceRecord {
   };
 }
 
-function invoiceNumber(): string {
+export function invoiceNumber(): string {
   const now = new Date();
   const period = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
   return `INV-${period}-${randomBytes(3).toString("hex").toUpperCase()}`;
@@ -88,6 +90,7 @@ export class InvoicesService {
     private readonly prisma: PrismaService,
     private readonly soroban: SorobanService,
     private readonly audit: AuditService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   async create(user: AuthUser, input: CreateInvoiceInput): Promise<InvoiceRecord> {
@@ -167,6 +170,8 @@ export class InvoicesService {
       feeBps: row.merchant.feeBps,
       fee: fee.toString(),
       net: net.toString(),
+      asset: describeAsset(this.config.network.name, row.token),
+      paymentLinkId: row.paymentLinkId ?? null,
     };
   }
 

@@ -4,19 +4,23 @@
  */
 import type {
   ApiErrorBody,
+  AssetListResponse,
   CreateApiKeyInput,
   CreateEscrowInput,
   CreateInvoiceInput,
   CreateMerchantInput,
   CreatePaymentInput,
+  CreatePaymentLinkInput,
   CreatePlanInput,
   CreateWebhookInput,
   EscrowRecord,
   InvoiceRecord,
   LoginInput,
   MerchantRecord,
+  PaymentLinkRecord,
   PaymentRecord,
   PublicInvoiceRecord,
+  PublicPaymentLinkRecord,
   RefundRecord,
   RegisterInput,
   RequestRefundInput,
@@ -25,6 +29,7 @@ import type {
   SubscriptionRecord,
   TransactionIntent,
   UpdateMerchantInput,
+  UpdatePaymentLinkInput,
   WalletVerifyInput,
 } from "@wpay/types";
 import { HttpClient, type ApiClientOptions, type RequestOptions } from "./http";
@@ -239,6 +244,27 @@ export class WPayApi {
       this.http.request<InvoiceRecord>("POST", `/v1/invoices/public/${number}/confirm`, {
         txHash,
       }),
+  };
+
+  paymentLinks = {
+    create: (input: CreatePaymentLinkInput) =>
+      this.http.request<PaymentLinkRecord>("POST", "/v1/payment-links", input),
+    list: (query: { merchantId?: string; limit?: number; cursor?: string } = {}) =>
+      this.http.requestPage<PaymentLinkRecord>("/v1/payment-links", query),
+    get: (id: string) =>
+      this.http.request<PaymentLinkRecord>("GET", `/v1/payment-links/${id}`),
+    update: (id: string, input: UpdatePaymentLinkInput) =>
+      this.http.request<PaymentLinkRecord>("PATCH", `/v1/payment-links/${id}`, input),
+    public: (slug: string) =>
+      this.http.request<PublicPaymentLinkRecord>("GET", `/v1/payment-links/public/${slug}`),
+    /** Issues a fresh invoice for this payer and returns its public checkout view. */
+    redeem: (slug: string) =>
+      this.http.request<PublicInvoiceRecord>("POST", `/v1/payment-links/public/${slug}/redeem`),
+  };
+
+  assets = {
+    list: (query: { code?: string; token?: string } = {}) =>
+      this.http.request<AssetListResponse>("GET", "/v1/assets", undefined, { query }),
   };
 
   escrows = {

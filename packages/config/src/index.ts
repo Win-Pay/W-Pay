@@ -221,6 +221,191 @@ export function fromStroops(value: bigint, decimals = 7): string {
   return `${negative ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
 }
 
+/**
+ * Stellar asset registry.
+ *
+ * Assets are addressed on chain by their Stellar Asset Contract (SAC) id, not
+ * by ticker. The registry is curated: an asset is only `verified` when both its
+ * issuer account and its SAC id on the given network are the canonical values.
+ * Anything else is reported as unverified so a checkout can never present an
+ * impostor token as USDC.
+ */
+export type AssetType = "native" | "credit_alphanum4" | "credit_alphanum12";
+export type AssetRiskLevel = "low" | "medium" | "high";
+
+export interface StellarAssetDefinition {
+  code: string;
+  /** Issuer account (G...); null for native XLM. */
+  issuer: string | null;
+  network: StellarNetwork;
+  type: AssetType;
+  /** Deployed Stellar Asset Contract id (C...); null for an undeployed asset. */
+  contractId: string | null;
+  decimals: number;
+  /** Curated issuer + SAC match. Unverified assets are never presented as trusted. */
+  verified: boolean;
+  riskLevel: AssetRiskLevel;
+  /** A trustline is required on a classic Stellar account before receiving it. */
+  trustlineRequired: boolean;
+  label: string;
+}
+
+const USDC_MAINNET_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+const USDC_TESTNET_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+
+/**
+ * Curated, network-scoped assets. XLM has no issuer and no trustline. USDC is
+ * Circle's native Stellar issuance; the SAC ids come from Circle's published
+ * contract list (mainnet `CCW67…MI75`, testnet `CBIEL…DAMA`).
+ */
+export const STELLAR_ASSETS: readonly StellarAssetDefinition[] = [
+  {
+    code: "XLM",
+    issuer: null,
+    network: "mainnet",
+    type: "native",
+    contractId: "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+    decimals: 7,
+    verified: true,
+    riskLevel: "low",
+    trustlineRequired: false,
+    label: "Stellar Lumens (XLM)",
+  },
+  {
+    code: "XLM",
+    issuer: null,
+    network: "testnet",
+    type: "native",
+    contractId: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    decimals: 7,
+    verified: true,
+    riskLevel: "low",
+    trustlineRequired: false,
+    label: "Stellar Lumens (XLM) — Testnet",
+  },
+  {
+    code: "XLM",
+    issuer: null,
+    network: "futurenet",
+    type: "native",
+    contractId: "CB64D3G7SM2RTH6JSGG34DDTFTQ5CFDKVDZJZSODMCX4NJ2HV2KN7OHT",
+    decimals: 7,
+    verified: true,
+    riskLevel: "low",
+    trustlineRequired: false,
+    label: "Stellar Lumens (XLM) — Futurenet",
+  },
+  {
+    code: "USDC",
+    issuer: USDC_MAINNET_ISSUER,
+    network: "mainnet",
+    type: "credit_alphanum4",
+    contractId: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    decimals: 7,
+    verified: true,
+    riskLevel: "low",
+    trustlineRequired: true,
+    label: "USD Coin (USDC) — Circle",
+  },
+  {
+    code: "USDC",
+    issuer: USDC_TESTNET_ISSUER,
+    network: "testnet",
+    type: "credit_alphanum4",
+    contractId: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    decimals: 7,
+    verified: true,
+    riskLevel: "low",
+    trustlineRequired: true,
+    label: "USD Coin (USDC) — Circle Testnet",
+  },
+];
+
+/** Asset descriptor returned by the API; `code` is null when unrecognised. */
+export interface StellarAssetInfo {
+  network: StellarNetwork;
+  /** Value as stored on payment/invoice records (`native` or a SAC/account id). */
+  token: string;
+  code: string | null;
+  issuer: string | null;
+  contractId: string | null;
+  type: AssetType | null;
+  decimals: number;
+  verified: boolean;
+  riskLevel: AssetRiskLevel;
+  trustlineRequired: boolean;
+  label: string;
+}
+
+export function listAssets(network: StellarNetwork): StellarAssetDefinition[] {
+  return STELLAR_ASSETS.filter((asset) => asset.network === network);
+}
+
+/** Looks up a verified asset by asset code and issuer on a network. */
+export function assetByCode(
+  network: StellarNetwork,
+  code: string,
+  issuer: string | null,
+): StellarAssetDefinition | null {
+  return (
+    STELLAR_ASSETS.find(
+      (asset) =>
+        asset.network === network &&
+        asset.code.toUpperCase() === code.toUpperCase() &&
+        asset.issuer === issuer,
+    ) ?? null
+  );
+}
+
+/**
+ * Resolves a payment token (`native` or a SAC/account address) into registry
+ * metadata. Unknown tokens are returned as unverified rather than guessed: the
+ * caller must not display a familiar ticker for an unregistered contract.
+ */
+export function describeAsset(network: StellarNetwork, token: string): StellarAssetInfo {
+  const trimmed = token.trim();
+  if (trimmed.toLowerCase() === "native") {
+    const xlm = assetByCode(network, "XLM", null);
+    const xlmSac = STELLAR_ASSETS.find(
+      (asset) => asset.network === network && asset.type === "native",
+    )?.contractId;
+    return {
+      network,
+      token: "native",
+      code: "XLM",
+      issuer: null,
+      contractId: xlmSac ?? null,
+      type: "native",
+      decimals: xlm?.decimals ?? 7,
+      verified: true,
+      riskLevel: xlm?.riskLevel ?? "low",
+      trustlineRequired: false,
+      label: xlm?.label ?? "Stellar Lumens (XLM)",
+    };
+  }
+  const match = STELLAR_ASSETS.find(
+    (asset) =>
+      asset.network === network &&
+      (asset.contractId === trimmed || asset.issuer === trimmed),
+  );
+  if (match) {
+    return { ...match, token: trimmed };
+  }
+  return {
+    network,
+    token: trimmed,
+    code: null,
+    issuer: null,
+    contractId: trimmed.startsWith("C") ? trimmed : null,
+    type: null,
+    decimals: 7,
+    verified: false,
+    riskLevel: "high",
+    trustlineRequired: true,
+    label: "Unverified asset",
+  };
+}
+
 /** Idempotency / cursor helpers shared by the API and SDK. */
 export const DEFAULT_PAGE_SIZE = 20;
 

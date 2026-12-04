@@ -27,6 +27,34 @@ export const StellarAddressSchema = z
 
 export const TxHashSchema = z.string().regex(/^[0-9a-f]{64}$/i, "invalid transaction hash");
 
+export type AssetType = "native" | "credit_alphanum4" | "credit_alphanum12";
+export type AssetRiskLevel = "low" | "medium" | "high";
+
+/**
+ * Curated asset metadata. `code` is null for a token the registry does not
+ * recognise, and `verified` is false: never render an unknown contract as a
+ * familiar ticker.
+ */
+export interface AssetRecord {
+  network: "futurenet" | "testnet" | "mainnet";
+  /** Value stored on payments/invoices: `native` or a SAC/account id. */
+  token: string;
+  code: string | null;
+  issuer: string | null;
+  contractId: string | null;
+  type: AssetType | null;
+  decimals: number;
+  verified: boolean;
+  riskLevel: AssetRiskLevel;
+  trustlineRequired: boolean;
+  label: string;
+}
+
+export interface AssetListResponse {
+  network: "futurenet" | "testnet" | "mainnet";
+  items: AssetRecord[];
+}
+
 export const PaginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   cursor: z.string().optional(),
@@ -168,6 +196,63 @@ export const CreateInvoiceSchema = z.object({
 });
 export type CreateInvoiceInput = z.infer<typeof CreateInvoiceSchema>;
 
+export const PaymentLinkSlugSchema = z
+  .string()
+  .min(3)
+  .max(64)
+  .regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, "use lowercase letters, digits and dashes");
+
+export const CreatePaymentLinkSchema = z.object({
+  merchantId: z.string().min(1),
+  token: StellarAddressSchema,
+  amount: PositiveAmountSchema,
+  memo: z.string().max(64).optional(),
+  description: z.string().max(200).optional(),
+  /** When the link stops accepting new payments. */
+  expiresAt: z.coerce.date().optional(),
+  /** Optional cap on redemptions; omit for unlimited. */
+  maxUses: z.number().int().min(1).max(100_000).optional(),
+  /** Optional caller-chosen slug; generated when omitted. */
+  slug: PaymentLinkSlugSchema.optional(),
+});
+export type CreatePaymentLinkInput = z.infer<typeof CreatePaymentLinkSchema>;
+
+export const UpdatePaymentLinkSchema = z
+  .object({
+    active: z.boolean().optional(),
+    description: z.string().max(200).nullable().optional(),
+    expiresAt: z.coerce.date().nullable().optional(),
+    maxUses: z.number().int().min(1).max(100_000).nullable().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, "at least one field is required");
+export type UpdatePaymentLinkInput = z.infer<typeof UpdatePaymentLinkSchema>;
+
+export interface PaymentLinkRecord {
+  id: string;
+  merchantId: string;
+  slug: string;
+  token: string;
+  amount: string;
+  memo: string | null;
+  description: string | null;
+  active: boolean;
+  expiresAt: string | null;
+  maxUses: number | null;
+  uses: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Public view of a payment link plus merchant branding and the resolved asset. */
+export interface PublicPaymentLinkRecord extends PaymentLinkRecord {
+  merchantName: string;
+  merchantWebsite: string | null;
+  merchantDescription: string | null;
+  asset: AssetRecord;
+  /** False when the link is expired, inactive or exhausted. */
+  redeemable: boolean;
+}
+
 export const CreateEscrowSchema = z.object({
   merchantId: z.string().min(1),
   payerAddress: StellarAddressSchema,
@@ -270,6 +355,10 @@ export interface PublicInvoiceRecord extends InvoiceRecord {
   feeBps: number;
   fee: string;
   net: string;
+  /** Resolved asset (code, issuer, network, verification) for this invoice. */
+  asset: AssetRecord;
+  /** Set when the invoice was created by redeeming a payment link. */
+  paymentLinkId: string | null;
 }
 
 export interface EscrowRecord {
