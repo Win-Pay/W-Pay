@@ -153,12 +153,13 @@ redeploying them needs `SOROBAN_SOURCE_SECRET` and
 | Area | State |
 | --- | --- |
 | 16 Soroban contracts | Implemented in Rust; 157 tests (155 behaviour + 2 resource benchmarks) were recorded on the last Rust run, while the current source contains 153 `#[test]` attributes and the suite was not re-run on 2026-12-04 (no Rust toolchain). Builds to `wasm32v1-none`; **all 16 deployed to Testnet** |
-| REST API (NestJS) | Implemented and hosted on Vercel: auth with HttpOnly refresh cookies, CSRF headers, rotating tokens and per-account lockout, merchants, payments, invoices, escrows, refunds, subscriptions, settlements, treasury, webhooks, analytics, audit, health, metrics; 206 tests including real Postgres integration |
+| REST API (NestJS) | Implemented and hosted on Vercel: auth with HttpOnly refresh cookies, CSRF headers, rotating tokens and per-account lockout, merchants, payments, invoices, escrows, refunds, subscriptions, settlements, treasury, webhooks, analytics, audit, health, metrics; 217 tests including real Postgres/Redis integration |
 | Database (Postgres + Prisma) | Schema, 9 migrations (including refresh-token families, indexer cursor, settlement automation and payment links), client, seed; transactions and rollbacks covered by integration tests; hosted on Neon with 7 migrations applied, 0008 and 0009 pending |
 | Indexer | Soroban RPC event ingestion with durable cursors, idempotent persistence, checkpoints, dead-letter retry with admin visibility, historical replay and consistency reporting, health/metrics, payment/refund/escrow/settlement projections — implemented; runs as a 15-minute GitHub Actions + daily Vercel cron catch-up, **not** as a 5-second worker |
 | Settlement automation | Opt-in `off`/`prepare`/`execute` worker invoked by maintenance: atomic payment claims, refund-aware amounts, hold period, bounded resumable Soroban execution, exponential backoff, in-app alerts, retry endpoint and reconciliation report. The real API worker executed window 4 on Testnet on 2026-11-22 with four `SUCCESS` Soroban transactions; a later stable pass created no duplicate batch. The hosted API is still on the pre-automation build |
 | TypeScript SDK | API client with automatic refresh retry, Soroban gateway, contract call builders, wallet adapters, tests |
-| Customer checkout | Invoice lookup, merchant branding, transparent fee split, wallet connect/disconnect, signed Soroban payment, progress and receipt with Explorer link; success only after backend verification. A separate `/landing` page presents the product |
+| Customer checkout | Invoice lookup, merchant branding, transparent fee split, wallet connect/disconnect, signed Soroban payment, QR code for handing an invoice to a phone, progress and receipt with Explorer link; success only after backend verification. A separate `/landing` page presents the product |
+| SEP-1 | `/.well-known/stellar.toml` served by the checkout app as `text/plain`, with the Testnet passphrase. Unsigned and limited to facts W-Pay can prove; no anchor/SEP-24/31/38 claims |
 | Merchant dashboard | Email or wallet login, wallet onboarding, analytics, payments, invoices, refunds, settlement batches, subscriptions, webhooks and API keys |
 | Admin dashboard | Email or wallet login, health, merchant approval/suspension, emergency pause intents, audit log, indexer failures, treasury withdrawals, settlement batches |
 | Mobile PWA | Read-only invoice lookup and payment-link sharing |
@@ -167,7 +168,8 @@ redeploying them needs `SOROBAN_SOURCE_SECRET` and
 
 ## What is not implemented / not verified
 
-See [ROADMAP.md](ROADMAP.md), [docs/AUDIT.md](docs/AUDIT.md) and the
+See [ROADMAP.md](ROADMAP.md), [docs/ULTIMATE_GAP_ANALYSIS.md](docs/ULTIMATE_GAP_ANALYSIS.md),
+[docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md) and the
 [final engineering report](docs/FINAL-ENGINEERING-REPORT.md). Short version:
 
 - **Testnet only.** No mainnet deployment, no real funds, no external audit.
@@ -329,6 +331,8 @@ Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
 | Indexer replay/consistency | Postgres integration suite | replay from an earlier ledger inserted one event, skipped it on rerun, and reported the malformed event plus projection invariant |
 | Indexer Testnet catch-up | maintenance against scratch DB + Testnet | 19 events fetched/inserted, 12 projections applied, 0 failures; checkpoints advanced; 4 expected dead letters resolved; stable pass 0/0/0 |
 | Browser tests | `pnpm test:browser` | 9 passed on 2026-11-23: checkout 5, merchant dashboard 2, admin dashboard 2 (mocked Freighter + API) |
+| Web build + QR | `pnpm --filter @wpay/web build` | pass on 2026-12-04; QR component bundled (not camera-scanned) |
+| SEP-1 file | `curl -I …/.well-known/stellar.toml` | 2026-12-04: `200`, `Content-Type: text/plain; charset=utf-8` from `next start` |
 | Real Freighter checkout | `xvfb-run -a pnpm test:e2e:freighter` | **5/5 passed 2026-11-23** with Varial 5.53.0; payment tx `c21ae165…0092` ledger `5881013`, invoice `PAID`, payment `SETTLED`; not a CI/hosted run |
 | Live API smoke | built API against local Postgres/Redis | health OK, database/Soroban up, Swagger 200, CORS origin echoed, cookie/CSRF refresh rotation and reuse revocation, merchant ownership 403, unlisted origin 403 |
 | Hosted API | `curl https://wpay-api-six.vercel.app/v1/health` and `/v1/health/ready` | rechecked 2026-11-22: both 200; Neon and Soroban up; 16/16 contract flags; previously verified CSRF cookie, unknown-account 401, sixth-failure 429, disallowed origin 403 |

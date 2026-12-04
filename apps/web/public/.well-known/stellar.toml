@@ -1,0 +1,12 @@
+# SEP-1 stellar.toml for W-Pay.
+#
+# W-Pay is a self-hosted, non-custodial payment gateway, not a Stellar anchor.
+# It does not offer deposit/withdraw services, quote endpoints or fiat on/off
+# ramps, so no SEP-24/31/38 fields are advertised here. This file is unsigned:
+# SIGNING_KEY is intentionally absent, and no field below is a compliance claim.
+NETWORK_PASSPHRASE = "Test SDF Network ; September 2015"
+
+ORG_NAME = "W-Pay"
+ORG_URL = "https://wpay-web.vercel.app"
+ORG_DESCRIPTION = "Non-custodial Stellar payment gateway and Soroban payment protocol. Customers and merchants sign with their own wallets; W-Pay never holds customer keys."
+DOCUMENTATION = "https://github.com/Win-Pay/W-Pay"

@@ -21,6 +21,9 @@ Status legend: done / partial / not started. Nothing here is a promise of a date
 - [x] Playwright checkout tests with a mocked wallet and mocked API (real-extension E2E remains open)
 - [x] Playwright browser E2E for merchant/admin dashboards (mocked API + wallet)
 - [x] Indexer historical replay API and consistency report (checkpoints, failures, projection invariants)
+- [x] Payment-link QR code in checkout and a truthful SEP-1 `stellar.toml` (2026-12-04; QR build-verified, not device-scanned)
+- [x] Current gap register and phased plan ([docs/ULTIMATE_GAP_ANALYSIS.md](docs/ULTIMATE_GAP_ANALYSIS.md), [docs/MASTER_IMPLEMENTATION_PLAN.md](docs/MASTER_IMPLEMENTATION_PLAN.md))
+- [x] Internal security review, deployment verification, incident-response and Mainnet-gate documents (2026-12-04)
 
 ## Next — before mainnet
 
@@ -32,6 +35,8 @@ Status legend: done / partial / not started. Nothing here is a promise of a date
 - [ ] Code-splitting for the mobile bundle
 - [x] Hosted API and Postgres (Vercel/Neon) with webhook and indexer catch-up via the Vercel cron plus a 15-minute GitHub Actions job
 - [ ] Real-time worker host attached to the hosted database (Compose or Kubernetes), plus dashboards
+- [ ] Contract storage TTL extension with resource-budget tests, then redeploy
+- [ ] Albedo/xBull wallet adapters with real-wallet evidence
 - [ ] Incident drill with recorded timings (backup restore is automated)
 
 ## Later

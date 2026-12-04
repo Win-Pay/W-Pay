@@ -8,6 +8,16 @@ const headers = [
 /** @type {import('next').NextConfig} */
 export default {
   async headers() {
-    return [{ source: "/(.*)", headers }];
+    return [
+      {
+        // SEP-1 requires the file to be served as text/plain.
+        source: "/.well-known/stellar.toml",
+        headers: [
+          ...headers,
+          { key: "Content-Type", value: "text/plain; charset=utf-8" },
+        ],
+      },
+      { source: "/(.*)", headers },
+    ];
   },
 };

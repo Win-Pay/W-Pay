@@ -10,15 +10,15 @@
 | Compromised key | < 1 h to containment | — |
 
 These are targets, not production measurements. The logical restore drill was
-executed locally with the PostgreSQL 16 client on 2026-11-23: AES-256
-passphrase encryption, SHA-256 verification, `pg_restore --list` TOC validation,
-restore into a scratch database created from the sanitized connection URL, and
-comparison of all 21 public tables plus `_prisma_migrations`. All row counts and
-the eight applied migrations matched, and the restore (including scratch DB
-creation) took 1 second. The workflow's verify job performs the same checks on
-the production dump, but the workflow itself has not completed successfully.
-This is not a measure of production RTO, and failover/PITR recovery has not
-been measured.
+executed again on 2026-12-04 against PostgreSQL 16 in Docker, with a fresh
+AES-256 passphrase-encrypted backup of the 9-migration schema: SHA-256 sidecar
+verification, decryption, restore into a scratch database, and comparison of all
+23 public tables plus `_prisma_migrations`. All row counts matched, the 9
+applied migrations matched, and the drill reported `restore drill passed`. The
+earlier 2026-11-23 drill covered 21 tables and 8 migrations and also passed.
+The workflow's verify job performs the same checks on the production dump, but
+the workflow itself has not completed successfully. This is not a measure of
+production RTO, and failover/PITR recovery has not been measured.
 
 ## Backups
 
@@ -26,13 +26,13 @@ been measured.
   `pg_dump` of the production database, encrypt it with AES-256 before upload,
   write a SHA-256 sidecar, and record a full table-count manifest, the exact
   applied migration list and metadata as artifacts retained for 30 days.
-- **Current state (2026-11-23): production backup is BLOCKED.** The scheduled
+- **Current state (2026-12-04): production backup is BLOCKED.** The scheduled
   run `45158391099` (commit `66d3fac`) failed for two independent reasons:
   1. `backup` failed at preflight because `production` has neither
      `DATABASE_URL` nor `BACKUP_GPG_PASSPHRASE`.
   2. `restore-drill` failed with `pg_dump: error: invalid URI query parameter:
      "schema"` because the CI URL ends in `?schema=public`.
-  The second defect is fixed: `scripts/lib/postgres-url.mjs` now strips
+  The second defect was fixed: `scripts/lib/postgres-url.mjs` now strips
   Prisma-only parameters before any PostgreSQL utility sees the URL, and
   `pnpm test:scripts` covers it in CI and in the backup workflow. The workflow
   also now declares `environment: production` on `verify-backup`, which is
@@ -190,4 +190,7 @@ Never state that funds are safe without verifying contract balances.
   operator deployment task.
 - No on-call rotation, runbook ownership or incident tooling is included.
 - The RTO/RPO values above are targets; only the local logical-restore wall time
-  has been measured.
+  has been measured. The 2026-12-04 drill validated content and migration
+  counts, not a production-sized restore duration.
+- Recovery of off-chain merchant/user data depends on the backup; contract state
+  alone cannot reconstruct accounts.

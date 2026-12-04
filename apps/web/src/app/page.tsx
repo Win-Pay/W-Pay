@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import type { AssetRecord, PublicInvoiceRecord, PublicPaymentLinkRecord } from "@wpay/types";
 import { transactionHashFromXdr } from "@wpay/sdk";
 import { Alert, Badge, Brand, Button, Card, Field, Input, statusTone } from "@wpay/ui";
@@ -57,6 +58,30 @@ function explorerNetwork(networkPassphrase: string | null): "public" | "testnet"
 function explorerUrl(hash: string, networkPassphrase: string | null): string | null {
   const network = explorerNetwork(networkPassphrase);
   return network ? `https://stellar.expert/explorer/${network}/tx/${hash}` : null;
+}
+
+/**
+ * Shares the current invoice URL with a phone. The value is computed after
+ * mount so the server-rendered checkout never encodes a stale or empty URL.
+ */
+function CheckoutQr({ number }: { number: string }): React.ReactElement | null {
+  const [href, setHref] = useState<string | null>(null);
+  useEffect(() => {
+    setHref(`${window.location.origin}/?invoice=${encodeURIComponent(number)}`);
+  }, [number]);
+  if (!href) return null;
+  return (
+    <div className="checkout-qr">
+      <QRCodeSVG
+        value={href}
+        size={132}
+        level="M"
+        marginSize={2}
+        title="QR code for this invoice checkout URL"
+      />
+      <p className="wp-muted">Scan to open invoice {number} on a phone.</p>
+    </div>
+  );
 }
 
 type Phase = "idle" | "signing" | "submitting" | "confirming" | "confirmed";
@@ -468,6 +493,8 @@ export default function CheckoutPage(): React.ReactElement {
                 ) : null}
               </div>
             </div>
+
+            {invoice.status === "OPEN" && !expired ? <CheckoutQr number={invoice.number} /> : null}
 
             {invoice.fee && invoice.net ? (
               <dl className="checkout-breakdown">

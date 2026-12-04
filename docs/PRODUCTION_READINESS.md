@@ -1,9 +1,11 @@
 # Production Readiness — Evidence Report
 
-Date: 2026-12-04
+Date: 2026-12-04 (updated after the Phase 1 ultimate audit)
 Repository: `Win-Pay/W-Pay`
-Base commit: `53c5f19` (`Add payment links and a verified Stellar asset registry`)
-Working tree: the base commit plus the changes listed in [Files changed](#files-changed)
+Baseline: `1de479f` (`Make deployment claims verifiable and reconcile readiness
+evidence`) plus the working-tree changes listed in [Files changed](#files-changed).
+See [ULTIMATE_GAP_ANALYSIS.md](ULTIMATE_GAP_ANALYSIS.md) for the full register
+and [DEPLOYMENT_VERIFICATION.md](DEPLOYMENT_VERIFICATION.md) for raw checks.
 
 This report reconciles the README, ROADMAP, `docs/AUDIT.md`, deployment
 records and the source. Every result below was produced by a command in this
@@ -60,8 +62,10 @@ no Rust toolchain, no hosted credentials.
 | Fresh migration set | `prisma migrate deploy` on empty PG16 | 9/9 applied, 23 public tables |
 | Migration drift | `prisma migrate diff --from-migrations … --exit-code` | **No difference detected** |
 | Migration 0008 data safety | populated pre-0008 DB + raw 0008 SQL | all rows preserved; new columns defaulted; FK and unique `batchKey` enforced |
-| Restore drill | `scripts/db-restore-drill.sh` | all 23 tables and 9 migrations restored, counts match |
-| Encrypted backup + restore | `db-backup.sh` (AES-256) then `db-restore-drill.sh <file>.gpg` | checksum verified, decrypted, restored, counts match |
+| Restore drill | `scripts/db-restore-drill.sh` | all 23 tables and 9 migrations restored, counts match (re-run 2026-12-04) |
+| Encrypted backup + restore | `db-backup.sh` (AES-256) then `db-restore-drill.sh <file>.gpg` | checksum verified, decrypted, restored, counts match (re-run 2026-12-04, `restore drill passed`) |
+| Web production build | `pnpm --filter @wpay/web build` | pass; QR component bundled |
+| SEP-1 `stellar.toml` | `curl -I http://127.0.0.1:3000/.well-known/stellar.toml` | `200`, `Content-Type: text/plain; charset=utf-8` |
 | Testnet deployment verifier | `pnpm verify:testnet` | 16/16 instances match recorded WASM hashes; 16/16 upload and create txs successful |
 | Testnet transaction re-check | Horizon `/transactions/:hash` | 5 recorded hashes still `successful: true` (see §5) |
 | Hosted liveness/readiness | `curl https://wpay-api-six.vercel.app/v1/health{,/ready}` | both `200`; database and Soroban up |
@@ -100,6 +104,19 @@ no Rust toolchain, no hosted credentials.
   the on-chain hash with the local artifact and fails closed on a mismatch,
   instructing the operator to deploy to a new `DEPLOYMENTS_FILE` so history is
   preserved. The read-only hash path used by the fix was validated 16/16.
+
+### Checkout additions in this pass
+
+- `/.well-known/stellar.toml` is now served by the web app with the Testnet
+  passphrase. It is intentionally unsigned and advertises no anchor/SEP-24/31/38
+  service, because W-Pay does not provide one. Verified locally over HTTP.
+- The invoice card renders a QR code for its `/?invoice=…` URL, so a desktop
+  checkout can be handed to a phone. `qrcode.react` is the only new dependency;
+  the production web build passes. It has **not** been scanned with a camera or
+  deployed, so treat it as build-verified, not device-verified.
+- SEP-7 `web+stellar:pay` is deliberately **not** implemented: W-Pay collects
+  through a Soroban contract invocation whose event is verified before a payment
+  is marked paid, and a classic pay URI would bypass that path and the fee logic.
 
 ## 4. Phase 3 — security and non-custodial controls
 
@@ -224,7 +241,17 @@ they are not a substitute.
   evidence reconciled to this run.
 - `ROADMAP.md` — **modified**: settlement Testnet claim and fuzzing scope
   corrected.
-- `docs/PRODUCTION_READINESS.md` — **new**: this report.
+- `docs/PRODUCTION_READINESS.md` — this report.
+- `apps/web/public/.well-known/stellar.toml` — **new**: truthful SEP-1 file.
+- `apps/web/next.config.mjs` — serves the file as `text/plain`.
+- `apps/web/src/app/page.tsx`, `apps/web/src/app/globals.css` — invoice QR code.
+- `apps/web/package.json`, `pnpm-lock.yaml` — `qrcode.react`.
+- `docs/ULTIMATE_GAP_ANALYSIS.md`, `docs/MASTER_IMPLEMENTATION_PLAN.md` — **new**:
+  full gap register and phased acceptance criteria.
+- `docs/SECURITY_REVIEW.md`, `docs/DEPLOYMENT_VERIFICATION.md`,
+  `docs/INCIDENT_RESPONSE.md`, `docs/MAINNET_RELEASE_CHECKLIST.md` — **new**.
+- `docs/DISASTER_RECOVERY.md` — updated with the 2026-12-04 23-table/9-migration
+  drill.
 
 ## Commands executed (principal)
 
@@ -241,6 +268,8 @@ pnpm --filter @wpay/hooks test
 pnpm --filter @wpay/shared test
 DATABASE_URL=… pnpm --filter @wpay/database migrate
 npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url … --exit-code
+pnpm --filter @wpay/web build
+curl -I http://127.0.0.1:3000/.well-known/stellar.toml
 pnpm verify:testnet
 curl https://wpay-api-six.vercel.app/v1/health
 curl https://wpay-api-six.vercel.app/v1/health/ready
