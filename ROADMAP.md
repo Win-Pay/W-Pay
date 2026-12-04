@@ -27,8 +27,8 @@ Status legend: done / partial / not started. Nothing here is a promise of a date
 - [ ] Independent security audit of contracts and API
 - [ ] Mainnet deployment after audit; replace the throwaway Testnet deployer key
 - [ ] Multisig/timelock for admin roles; documented key ceremony
-- [ ] Fuzz/invariant testing for fee math, refunds and escrow transitions
-- [ ] Settlement worker on Testnet: automatic batch execution and reconciliation are implemented and tested against Postgres with a fake executor, but no live Testnet batch has run and the hosted deployment is not migrated/redeployed. Operator-driven batch API and intents exist.
+- [ ] Fuzz/invariant testing for fee math, refunds and escrow transitions in the contracts (property-style tests for the TypeScript money helpers were added on 2026-12-04; the Rust suites cannot be run in the current environment)
+- [x] Settlement worker on Testnet: automatic batch execution and reconciliation are implemented and tested against Postgres with a fake executor; a supervised local API worker executed window `4` on Testnet on 2026-11-22 with four `SUCCESS` transactions and no duplicate on a stable pass. The **hosted** deployment is still not migrated (0008) or redeployed, so this is not a hosted run.
 - [ ] Code-splitting for the mobile bundle
 - [x] Hosted API and Postgres (Vercel/Neon) with webhook and indexer catch-up via the Vercel cron plus a 15-minute GitHub Actions job
 - [ ] Real-time worker host attached to the hosted database (Compose or Kubernetes), plus dashboards

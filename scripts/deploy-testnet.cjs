@@ -157,13 +157,34 @@ async function main() {
     const wasmSha256 = crypto.createHash("sha256").update(wasm).digest("hex");
     const previous = existing.contracts[name];
     if (previous?.contractId) {
-      const onChain = await server.getContractData(
-        previous.contractId,
-        require("@stellar/stellar-sdk").xdr.ScVal.scvLedgerKeyContractInstance(),
-        rpc.Durability.Persistent,
-      ).catch(() => null);
-      if (onChain) {
-        console.log(`== ${name}: already deployed ${previous.contractId}, skipping`);
+      const instance = await server
+        .getContractInstance(previous.contractId)
+        .catch(() => null);
+      if (instance) {
+        const executable = instance.executable();
+        if (executable.switch().name !== "contractExecutableWasm") {
+          throw new Error(
+            `${name}: ${previous.contractId} exists but is not a WASM contract ` +
+              `(${executable.switch().name}); refusing to treat it as deployed`,
+          );
+        }
+        const onChainSha256 = Buffer.from(executable.wasmHash()).toString("hex");
+        if (onChainSha256 !== wasmSha256) {
+          // The local build differs from the deployed instance. Skipping here
+          // would let a stale contract be reported as current, so fail closed.
+          // Redeploying creates a new contract id: use a new DEPLOYMENTS_FILE so
+          // the existing record and its transaction history are preserved, then
+          // update the contract ids and re-verify.
+          throw new Error(
+            `${name}: existing contract ${previous.contractId} runs wasm ` +
+              `${onChainSha256}, but the local build is ${wasmSha256}. ` +
+              `Refusing to skip a changed contract. Redeploy with a new ` +
+              `DEPLOYMENTS_FILE to preserve this record.`,
+          );
+        }
+        console.log(
+          `== ${name}: already deployed ${previous.contractId} (wasm hash matches), skipping`,
+        );
         continue;
       }
     }

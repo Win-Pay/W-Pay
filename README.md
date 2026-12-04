@@ -13,13 +13,13 @@ TypeScript SDK.
 > **Deployment status (rechecked 2026-11-22): backend and frontends hosted,
 > contracts live on Testnet.** The API runs on Vercel at
 > https://wpay-api-six.vercel.app on Neon Postgres and Upstash Redis. Seven
-> migrations were applied at that deployment; the repository now contains an
-> eighth (`0008_settlement_automation`) that must be applied with
-> `prisma migrate deploy` before the automatic settlement endpoints can run in
-> production, and the new code has not been redeployed. A direct check on
-> 2026-11-22 returned `404` for `/v1/admin/settlements/automation`, confirming
-> the hosted code is still the older build. All 16 original Testnet contract ids
-> are configured.
+> migrations were applied at that deployment; the repository now contains nine.
+> `0008_settlement_automation` and `0009_payment_links` must be applied with
+> `prisma migrate deploy` before automatic settlement and payment links can run
+> in production, and the new code has not been redeployed. A direct check on
+> 2026-12-04 returned `404` for `/v1/admin/settlements/automation`, `/v1/assets`
+> and `/v1/payment-links/...`, confirming the hosted code is still the older
+> build. All 16 original Testnet contract ids are configured.
 > `/v1/health` reports `database: "up"`, `soroban: "up"` and every contract;
 > `/v1/health/ready` returns `200`; the three frontends are deployed against
 > that origin and browser-to-API calls were verified from each one.
@@ -105,7 +105,7 @@ GitHub repository secret for the 15-minute catch-up workflow), and the 16
 | Neon project | `neon-citrine-compass` (free tier, `iad1`) |
 | Upstash database | `upstash-kv-indigo-marble` (free tier) |
 | Function region | `iad1`, Node.js 26 runtime, 60 s max duration |
-| Migrations | 7 applied on the hosted database; 8 in the repository (0008 pending owner deployment) |
+| Migrations | 7 applied on the hosted database; 9 in the repository (0008 and 0009 pending owner deployment) |
 
 Serverless functions are request-scoped, so the 5-second webhook loop and the
 indexer cannot stay resident on Vercel. Instead `vercel.json` schedules a daily
@@ -152,9 +152,9 @@ redeploying them needs `SOROBAN_SOURCE_SECRET` and
 
 | Area | State |
 | --- | --- |
-| 16 Soroban contracts | Implemented in Rust, 157 tests (155 behaviour + 2 resource benchmarks), builds to `wasm32v1-none`; **all 16 deployed to Testnet** |
+| 16 Soroban contracts | Implemented in Rust; 157 tests (155 behaviour + 2 resource benchmarks) were recorded on the last Rust run, while the current source contains 153 `#[test]` attributes and the suite was not re-run on 2026-12-04 (no Rust toolchain). Builds to `wasm32v1-none`; **all 16 deployed to Testnet** |
 | REST API (NestJS) | Implemented and hosted on Vercel: auth with HttpOnly refresh cookies, CSRF headers, rotating tokens and per-account lockout, merchants, payments, invoices, escrows, refunds, subscriptions, settlements, treasury, webhooks, analytics, audit, health, metrics; 206 tests including real Postgres integration |
-| Database (Postgres + Prisma) | Schema, 8 migrations (including refresh-token families, indexer cursor and settlement automation), client, seed; transactions and rollbacks covered by integration tests; hosted on Neon with 7 migrations applied, 0008 pending |
+| Database (Postgres + Prisma) | Schema, 9 migrations (including refresh-token families, indexer cursor, settlement automation and payment links), client, seed; transactions and rollbacks covered by integration tests; hosted on Neon with 7 migrations applied, 0008 and 0009 pending |
 | Indexer | Soroban RPC event ingestion with durable cursors, idempotent persistence, checkpoints, dead-letter retry with admin visibility, historical replay and consistency reporting, health/metrics, payment/refund/escrow/settlement projections — implemented; runs as a 15-minute GitHub Actions + daily Vercel cron catch-up, **not** as a 5-second worker |
 | Settlement automation | Opt-in `off`/`prepare`/`execute` worker invoked by maintenance: atomic payment claims, refund-aware amounts, hold period, bounded resumable Soroban execution, exponential backoff, in-app alerts, retry endpoint and reconciliation report. The real API worker executed window 4 on Testnet on 2026-11-22 with four `SUCCESS` Soroban transactions; a later stable pass created no duplicate batch. The hosted API is still on the pre-automation build |
 | TypeScript SDK | API client with automatic refresh retry, Soroban gateway, contract call builders, wallet adapters, tests |
@@ -301,7 +301,7 @@ Contracts:
 
 ```bash
 rustup target add wasm32v1-none
-pnpm contracts:test             # 157 tests across 18 suites
+pnpm contracts:test             # 157 tests recorded; requires Rust (not run on 2026-12-04)
 pnpm contracts:build            # 16 WASM artifacts
 ```
 
@@ -311,8 +311,8 @@ Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Contract tests | `pnpm contracts:test` | 157 passed, 0 failed (18 suites) |
-| Contract WASM build | `pnpm contracts:build` | 16/16 artifacts, `wasm32v1-none`; deployment-time hashes are recorded in `deployments/*.json`. The 2026-11-30 rebuild differs for the three changed contracts (PaymentRouter, RefundManager, MerchantRegistry), so those on-chain instances still run the pre-fix code until redeployed |
+| Contract tests | `pnpm contracts:test` | 157 passed, 0 failed (18 suites) recorded previously; **not re-run on 2026-12-04** because this environment has no Rust toolchain |
+| Contract WASM build | `pnpm contracts:build` | 16/16 artifacts, `wasm32v1-none`; deployment-time hashes are recorded in `deployments/*.json`. The 2026-11-30 rebuild differs for the three changed contracts (PaymentRouter, RefundManager, MerchantRegistry), so those on-chain instances still run the pre-fix code until redeployed. Not re-run on 2026-12-04 (no Rust toolchain), so deployed code is verified against the deployment records, not against a rebuild of the current source |
 | Testnet deployment | `node scripts/deploy-testnet.cjs` | 16 contracts, all upload/create txs `SUCCESS` (2026-11-12 deployment record) |
 | Testnet E2E payment | `node scripts/e2e-testnet.cjs` | payment 1 `Settled`, balances and event verified |
 | Isolated Testnet deployment | five-contract deploy with `DEPLOYMENTS_FILE=deployments/testnet-invoice-deployments.json` | 5/5 upload/create `SUCCESS`; hashes matched the local build at deployment time (2026-11-22) |
@@ -321,7 +321,7 @@ Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
 | Automatic settlement on Testnet | local API maintenance in `execute` mode | window 4 `EXECUTED`, 4/4 Soroban txs `SUCCESS`, no duplicate on stable pass |
 | TypeScript typecheck | `pnpm typecheck` | 23/23 tasks pass |
 | TypeScript build | `pnpm build` | passes (api, indexer, 3 Next apps, mobile, extension) |
-| TypeScript tests | `pnpm test` with `DATABASE_URL` | 291 passed, 2 skipped on 2026-11-30 (api 206, indexer 37, sdk 15, hooks 9, shared 10, e2e 10, database 4) |
+| TypeScript tests | `pnpm test` with `DATABASE_URL` and `REDIS_URL` | 320 passed, 2 skipped on 2026-12-04 (api 217 including real Postgres/Redis suites, indexer 37, config 16, sdk 17, hooks 9, shared 10, e2e 10, database 4) |
 | API coverage | `pnpm --filter @wpay/api test:coverage` | 88.16% statements, 72.2% branches, 92.57% functions; the settlement executor is 90.42% statements |
 | Settlement automation (unit/integration) | Postgres integration suite, fake executor | claim once, refund aggregation, hold exclusion, success, retry backoff, non-retryable and cancellation paths, reconciliation totals and malformed-window detection |
 | Settlement metrics | `GET /v1/health/metrics` | 200 on 2026-11-23 with eligible, pending, age, run, retry-reason, duration, reconciliation and worker series; bounded labels, no addresses; unit + Postgres integration tests |
@@ -349,14 +349,22 @@ Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
 | Dependency audit | `pnpm audit --prod --audit-level=high` | no known production vulnerabilities |
 | Rust audit | `cargo audit --file packages/contracts/Cargo.lock` | 2 triaged advisories (RUSTSEC-2026-0387, unfixable upstream; RUSTSEC-2026-0620, opt-in AVX-512 backend only); both documented in `docs/AUDIT.md` |
 | Database schema | `prisma validate` + `generate` | valid |
+| Migration set | fresh PostgreSQL 16 + `prisma migrate deploy` | 9/9 applied, 23 public tables; `prisma migrate diff --from-migrations` reports no schema drift (2026-12-04). Missing `migration_lock.toml` was restored so `migrate dev`/`diff` work |
+| Migration 0008 safety | populated pre-0008 database + raw 0008 SQL | all Payment/SettlementWindow/SettlementEntry rows preserved, new columns defaulted, FK and unique `batchKey` enforced (2026-12-04) |
+| Encrypted backup drill | `db-backup.sh` + `db-restore-drill.sh` with AES-256 | encrypted artifact checksum verified, decrypted, all 23 tables and 9 migrations restored, checksums matched (2026-12-04) |
+| Deployment verification | `pnpm verify:testnet` | 16/16 contract instances match the recorded WASM hashes; all 16 upload/create transactions succeed on Horizon (2026-12-04) |
 | Backup restore drill | `scripts/db-restore-drill.sh` | 2026-11-23: checksum and `pg_restore --list` TOC verified, all 21 public tables plus `_prisma_migrations` matched, 8 applied migrations matched after AES-256 decryption, 1s restore |
 | PostgreSQL URL regression tests | `pnpm test:scripts` | 9/9 passed: `schema=public` removed; `sslmode`, TLS files, encoded credentials and Neon URLs preserved; malformed input rejected without echoing secrets |
 | Production backup workflow | GitHub Actions `backup.yml` | **BLOCKED**: run 45158391099 failed at preflight (both secrets absent) and the drill failed on `schema`; the URL and `verify-backup` environment bugs are fixed, but no successful production run exists |
 | Backup retention | `BACKUP_RETENTION_DAYS=0 scripts/db-backup.sh` | prune path removed only `wpay-*.dump*` artifacts older than the cutoff |
 | Testnet resources | `pnpm measure:testnet` | recorded fee 82,589 stroops; simulated create 2,419,372 CPU, 83,770 stroops min resource fee, 1,840-byte assembled envelope |
 
-These results come from the commands above in this repository. The hosted rows
-were run on 2026-11-13 against the live URLs. Contract/Rust rows are the
+These results come from the commands above in this repository. The fresh
+2026-12-04 rows for migrations, migration 0008, the encrypted drill, the
+deployment verifier, typecheck/lint and the TypeScript suites were re-run in a
+container with PostgreSQL 16 and Redis 7 but no Rust toolchain; the hosted stack
+was checked read-only and was not redeployed. The hosted rows were run on
+2026-11-13 against the live URLs. Contract/Rust rows are the
 recorded 2026-11-13 evidence and were not re-run in the 2026-11-22 pass because
 no Rust toolchain was installed. The on-chain claim is limited to the recorded
 Testnet transactions in [`deployments/`](deployments); no mainnet behaviour is

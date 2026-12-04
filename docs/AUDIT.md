@@ -3,6 +3,16 @@
 This is an internal, self-review of the code in this repository. It is **not**
 an independent security audit and must not be described as one.
 
+> **Status update (2026-12-04).** The counts and run identifiers below are from
+> the review date and are historical. They are not a re-run on the current
+> checkout. In particular: the Rust suite could not be run in the 2026-12-04
+> environment (`153` `#[test]` attributes are present in source; the `140` and
+> `157` figures elsewhere come from different recorded runs), the TypeScript
+> suite now reports 320 passed / 2 skipped with real PostgreSQL and Redis, and
+> nine migrations exist. See [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md)
+> for the current evidence and open blockers. No independent audit has occurred.
+
+
 ## Scope reviewed
 
 - 16 Soroban contracts and `wpay-common`

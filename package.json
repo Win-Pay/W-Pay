@@ -25,7 +25,8 @@
     "test:browser": "playwright test",
     "test:e2e:freighter": "playwright test -c playwright.freighter.config.ts",
     "seed:freighter": "node scripts/seed-freighter-e2e.mjs",
-    "measure:testnet": "NODE_PATH=apps/api/node_modules node scripts/measure-testnet-resources.cjs"
+    "measure:testnet": "NODE_PATH=apps/api/node_modules node scripts/measure-testnet-resources.cjs",
+    "verify:testnet": "NODE_PATH=apps/api/node_modules node scripts/verify-testnet-deployments.cjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
