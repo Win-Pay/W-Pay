@@ -46,7 +46,7 @@
     "@playwright/test": "^1.65.0",
     "@prisma/client": "6.19.3",
     "@swc/core": "1.16.22",
-    "@types/node": "^22.10.2",
+    "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "2.1.9",
     "esbuild": "0.21.5",
     "oxlint": "^0.15.5",
