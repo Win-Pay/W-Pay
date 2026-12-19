@@ -10,7 +10,8 @@ import { formatAmount } from "@wpay/hooks/format";
 import type { FreighterLike } from "@wpay/hooks/freighter";
 import { useSession } from "@wpay/hooks/session";
 import AssetSummary from "../components/AssetSummary";
-import { assetLabel, explorerUrl, formatDate, shortAddress } from "../lib/checkout";
+import { transactionExplorerUrl } from "@wpay/shared";
+import { assetLabel, formatDate, shortAddress } from "../lib/checkout";
 import {
   clearPendingCheckout,
   readPendingCheckout,
@@ -64,7 +65,9 @@ export default function CheckoutPage(): React.ReactElement {
   );
   const paid = invoice?.status === "PAID";
   const awaitingConfirm = Boolean(txHash) && phase === "confirming";
-  const explorer = txHash ? explorerUrl(txHash, networkPassphrase) : null;
+  const explorer = txHash
+    ? transactionExplorerUrl(txHash, networkPassphrase ?? invoice?.asset?.network ?? null)
+    : null;
 
   // Poll open invoices so a payer sees on-chain settlement without refreshing.
   useEffect(() => {

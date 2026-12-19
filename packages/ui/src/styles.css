@@ -250,6 +250,47 @@ a:hover {
   background: rgba(47, 191, 131, 0.12);
 }
 
+.wp-hash {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.wp-hash-value {
+  overflow-wrap: anywhere;
+}
+.wp-hash-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wp-hash-link {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.wp-hash-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  color: var(--wp-danger);
+  font-size: 12px;
+}
+.wp-hash-fallback input {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: var(--wp-radius-sm);
+  border: 1px solid var(--wp-danger);
+  background: #0e1526;
+  color: var(--wp-text);
+  font-family: var(--wp-mono);
+  font-size: 12px;
+}
+
 .wp-table-wrap {
   width: 100%;
   max-width: 100%;

@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import type { WPayApi } from "@wpay/sdk/api";
-import { Alert, Badge, Card, EmptyState, statusTone } from "@wpay/ui";
+import { Alert, Badge, Card, EmptyState, TransactionHash, statusTone } from "@wpay/ui";
 import { formatAmount } from "@wpay/hooks/format";
 import { usePanelState } from "@wpay/hooks/tabs";
 import { TableRegion } from "../components/TableRegion";
@@ -10,9 +10,11 @@ import { TableRegion } from "../components/TableRegion";
 export default function Settlements({
   api,
   merchantId,
+  network,
 }: {
   api: WPayApi;
   merchantId: string;
+  network?: string | null;
 }): React.ReactElement {
   const [items, setItems] = usePanelState<
     Array<{
@@ -22,6 +24,7 @@ export default function Settlements({
       periodEnd: string;
       status: string;
       total: string;
+      txHash?: string | null;
     }>
   >(`m:${merchantId}:settlements:items`, []);
   const [error, setError] = usePanelState<string | null>(`m:${merchantId}:settlements:error`, null);
@@ -52,6 +55,7 @@ export default function Settlements({
               <th scope="col">Period</th>
               <th scope="col">Total</th>
               <th scope="col">Status</th>
+              <th scope="col">Transaction</th>
             </tr>
           </thead>
           <tbody>
@@ -65,6 +69,9 @@ export default function Settlements({
                 <td>{formatAmount(entry.total)}</td>
                 <td>
                   <Badge tone={statusTone(entry.status)}>{entry.status}</Badge>
+                </td>
+                <td>
+                  <TransactionHash hash={entry.txHash} network={network} truncate />
                 </td>
               </tr>
             ))}

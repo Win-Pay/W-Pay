@@ -2,11 +2,18 @@
 
 import { useCallback, useEffect } from "react";
 import type { AuditLogRecord, WPayApi } from "@wpay/sdk/api";
-import { Alert, Button, Card, EmptyState, Input } from "@wpay/ui";
+import { collectTransactionHashes } from "@wpay/shared";
+import { Alert, Button, Card, EmptyState, Input, TransactionHash } from "@wpay/ui";
 import { usePanelState } from "@wpay/hooks/tabs";
 import { TableRegion } from "../components/TableRegion";
 
-export default function AuditLogs({ api }: { api: WPayApi }): React.ReactElement {
+export default function AuditLogs({
+  api,
+  network,
+}: {
+  api: WPayApi;
+  network?: string | null;
+}): React.ReactElement {
   const [items, setItems] = usePanelState<AuditLogRecord[]>("a:audit:items", []);
   const [action, setAction] = usePanelState("a:audit:action", "");
   const [error, setError] = usePanelState<string | null>("a:audit:error", null);
@@ -52,22 +59,32 @@ export default function AuditLogs({ api }: { api: WPayApi }): React.ReactElement
             </tr>
           </thead>
           <tbody>
-            {items.map((entry) => (
-              <tr key={entry.id}>
-                <td>{new Date(entry.createdAt).toLocaleString()}</td>
-                <td className="wp-mono">{entry.action}</td>
-                <td>
-                  {entry.entity}
-                  {entry.entityId ? <div className="wp-mono">{entry.entityId.slice(0, 10)}…</div> : null}
-                </td>
-                <td className="wp-mono">
-                  {entry.actorAddress ? `${entry.actorAddress.slice(0, 8)}…` : entry.actorId ?? "system"}
-                </td>
-                <td className="wp-mono" style={{ maxWidth: 320, overflowWrap: "anywhere" }}>
-                  {entry.metadata ? JSON.stringify(entry.metadata) : "—"}
-                </td>
-              </tr>
-            ))}
+            {items.map((entry) => {
+              const hashes = collectTransactionHashes(entry.metadata);
+              return (
+                <tr key={entry.id}>
+                  <td>{new Date(entry.createdAt).toLocaleString()}</td>
+                  <td className="wp-mono">{entry.action}</td>
+                  <td>
+                    {entry.entity}
+                    {entry.entityId ? (
+                      <div className="wp-mono" title={entry.entityId}>
+                        {entry.entityId.slice(0, 10)}…
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="wp-mono">
+                    {entry.actorAddress ? `${entry.actorAddress.slice(0, 8)}…` : entry.actorId ?? "system"}
+                  </td>
+                  <td className="wp-mono" style={{ minWidth: 220, maxWidth: 320, overflowWrap: "anywhere" }}>
+                    {entry.metadata ? JSON.stringify(entry.metadata) : "—"}
+                    {hashes.map((hash) => (
+                      <TransactionHash key={hash} hash={hash} network={network} />
+                    ))}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </TableRegion>
       )}

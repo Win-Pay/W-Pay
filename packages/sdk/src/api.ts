@@ -137,6 +137,8 @@ export interface SettlementBatchSummary {
   periodEnd: string;
   status: "OPEN" | "CLOSED" | "EXECUTED" | "CANCELLED" | string;
   total: string;
+  /** Set once the settlement window has been executed on chain. */
+  txHash?: string | null;
 }
 
 export interface SettlementBatchRecord extends SettlementBatchSummary {
@@ -462,6 +464,9 @@ export interface HealthStatus {
   database: "up" | "down";
   soroban: "up" | "down" | "not_configured";
   redis?: "up" | "down" | "not_configured";
+  /** Active Stellar network configured on the API; used for explorer links. */
+  network?: "futurenet" | "testnet" | "mainnet" | null;
+  networkPassphrase?: string | null;
   indexer?: {
     status: "up" | "stale" | "not_started";
     lagSeconds: number | null;

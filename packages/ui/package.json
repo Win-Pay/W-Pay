@@ -22,6 +22,9 @@
     "test:coverage": "vitest run --coverage",
     "clean": "rm -rf dist"
   },
+  "dependencies": {
+    "@wpay/shared": "workspace:*"
+  },
   "peerDependencies": {
     "react": "^19.0.0"
   },

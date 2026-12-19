@@ -4,9 +4,11 @@ import {
   cloneElement,
   isValidElement,
   useId,
+  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { transactionExplorerUrl, type NetworkIdentity } from "@wpay/shared";
 
 type Variant = "primary" | "secondary" | "danger";
 type BadgeTone = "neutral" | "success" | "warning" | "danger";
@@ -196,6 +198,95 @@ export function Badge(props: { children: ReactNode; tone?: BadgeTone }): ReactNo
 export function shortAddress(address: string): string {
   if (address.length <= 14) return address;
   return `${address.slice(0, 8)}…${address.slice(-6)}`;
+}
+
+/** Shortens a transaction hash for dense tables while keeping both ends. */
+export function shortenTransactionHash(hash: string, head = 10, tail = 6): string {
+  if (hash.length <= head + tail + 1) return hash;
+  return `${hash.slice(0, head)}…${hash.slice(-tail)}`;
+}
+
+/** Copies text with the Clipboard API and reports failure instead of throwing. */
+export async function copyTextToClipboard(
+  text: string,
+  clipboard: Pick<Clipboard, "writeText"> | null | undefined =
+    typeof navigator !== "undefined" ? navigator.clipboard : undefined,
+): Promise<boolean> {
+  if (!clipboard || typeof clipboard.writeText !== "function") return false;
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Full or truncated transaction hash with a copy action and a network-correct
+ * explorer link. Copy failures expose a selectable read-only fallback.
+ */
+export function TransactionHash(props: {
+  hash: string | null | undefined;
+  network?: string | NetworkIdentity | null;
+  truncate?: boolean;
+  className?: string;
+}): ReactNode {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const hash = typeof props.hash === "string" ? props.hash.trim() : "";
+  if (!hash) return <span className="wp-muted">—</span>;
+  const explorerUrl = transactionExplorerUrl(hash, props.network);
+  const shown = props.truncate ? shortenTransactionHash(hash) : hash;
+  const short = shortenTransactionHash(hash);
+
+  async function copy(): Promise<void> {
+    const copied = await copyTextToClipboard(hash);
+    setCopyState(copied ? "copied" : "failed");
+  }
+
+  return (
+    <span className={`wp-hash${props.className ? ` ${props.className}` : ""}`}>
+      <span className="wp-mono wp-hash-value" title={hash} aria-label={`Transaction hash ${hash}`}>
+        {shown}
+      </span>
+      <span className="wp-hash-actions">
+        <button
+          type="button"
+          className="wp-btn wp-btn-secondary wp-btn-sm"
+          onClick={() => void copy()}
+          aria-label={`Copy transaction hash ${short}`}
+        >
+          Copy
+        </button>
+        {explorerUrl ? (
+          <a
+            className="wp-hash-link"
+            href={explorerUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`View transaction ${short} on Stellar Expert (opens in a new tab)`}
+          >
+            Explorer ↗
+          </a>
+        ) : null}
+      </span>
+      {copyState === "copied" ? (
+        <span className="wp-muted" role="status" aria-live="polite">
+          Copied
+        </span>
+      ) : null}
+      {copyState === "failed" ? (
+        <span className="wp-hash-fallback" role="alert">
+          Could not copy automatically. Select and copy the full hash:
+          <input
+            readOnly
+            value={hash}
+            aria-label="Full transaction hash"
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 export interface AssetSummaryData {

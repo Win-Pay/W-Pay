@@ -108,6 +108,18 @@ const SETTLEMENT = {
   periodEnd: new Date(Date.now() + 86_400_000).toISOString(),
   status: "OPEN",
   total: "25000000",
+  txHash: null,
+};
+const HEALTH = {
+  status: "ok",
+  uptimeSeconds: 120,
+  version: "0.1.0",
+  database: "up",
+  soroban: "up",
+  redis: "up",
+  network: "testnet",
+  networkPassphrase: "Test SDF Network ; September 2015",
+  contracts: { paymentRouter: true },
 };
 const PLAN = {
   id: "plan_merchant_1",
@@ -202,6 +214,7 @@ async function mockMerchantApi(page: Page): Promise<{
     if (path === "/v1/auth/refresh") return json(401, { code: "UNAUTHENTICATED" });
     if (path === "/v1/auth/login") return json(201, SESSION);
     if (path === "/v1/auth/me") return json(200, SESSION.user);
+    if (path === "/v1/health") return json(200, HEALTH);
     if (path === "/v1/notifications" && method === "GET") {
       notificationQueries.push(url.search);
       return json(200, { items: notifications, nextCursor: null });
@@ -352,6 +365,7 @@ test("loads additional pages, retries failures, de-duplicates and resets on tab 
     if (path === "/v1/auth/refresh") return json(401, { code: "UNAUTHENTICATED" });
     if (path === "/v1/auth/login") return json(201, SESSION);
     if (path === "/v1/auth/me") return json(200, SESSION.user);
+    if (path === "/v1/health") return json(200, HEALTH);
     if (path === "/v1/merchants") return json(200, { items: [MERCHANT], nextCursor: null });
     if (path === "/v1/analytics/overview") {
       return json(200, { merchantId: MERCHANT_ID, pendingRefunds: 0, byToken: [] });

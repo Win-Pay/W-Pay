@@ -38,6 +38,8 @@ const HEALTH = {
   database: "up",
   soroban: "up",
   redis: "up",
+  network: "testnet",
+  networkPassphrase: "Test SDF Network ; September 2015",
   indexer: { status: "up", lagSeconds: 4, checkpoints: 1, unresolvedFailures: 2 },
   contracts: { paymentRouter: true, refundManager: true },
 };
@@ -71,6 +73,7 @@ const SETTLEMENT = {
   periodEnd: new Date(Date.now() + 86_400_000).toISOString(),
   status: "OPEN",
   total: "25000000",
+  txHash: null,
 };
 const CONTRACT = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 

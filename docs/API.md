@@ -963,7 +963,7 @@ must be treated as untrusted input.
 - **Auth:** Public
 - **Body:** none.
 - **Success:** `200` (also `200` when degraded, with status field) —
-  `{ "status": "ok" | "degraded", "uptimeSeconds": number, "version": "0.1.0", "database": "up" | "down", "soroban": "up" | "down" | "not_configured", "redis": "up" | "down" | "not_configured", "indexer": { "status": "up" | "stale" | "not_started", "lagSeconds": number | null, "checkpoints": number, "unresolvedFailures": number }, "contracts": { "<contractName>": boolean } }`. Readiness is not affected by indexer lag; `stale` means no checkpoint update for over 30 minutes.
+  `{ "status": "ok" | "degraded", "uptimeSeconds": number, "version": "0.1.0", "database": "up" | "down", "soroban": "up" | "down" | "not_configured", "redis": "up" | "down" | "not_configured", "indexer": { "status": "up" | "stale" | "not_started", "lagSeconds": number | null, "checkpoints": number, "unresolvedFailures": number }, "network": "futurenet" | "testnet" | "mainnet", "networkPassphrase": string, "contracts": { "<contractName>": boolean } }`. The merchant and admin dashboards read `network`/`networkPassphrase` from this public endpoint to build explorer links with the correct network; unknown or unsupported networks omit the link rather than guessing. Readiness is not affected by indexer lag; `stale` means no checkpoint update for over 30 minutes.
 - **Errors:** none beyond global limits.
 - **SDK:** [`api.health`](../packages/sdk/src/api.ts).
 
@@ -1012,7 +1012,7 @@ must be treated as untrusted input.
 
 - **Auth:** Required (JWT bearer or API key); merchant-scoped (staff see all; scoped API keys see their merchant; other users see owned merchants).
 - **Query:** `merchantId` (optional), `limit` (1–100), `cursor`.
-- **Success:** `200` — `Page<{ id, token, periodStart, periodEnd, status, total }>` newest first. See [SETTLEMENT.md](SETTLEMENT.md) for the window lifecycle.
+- **Success:** `200` — `Page<{ id, token, periodStart, periodEnd, status, total, txHash }>` newest first; `txHash` is the on-chain execution transaction hash once executed, otherwise `null`. See [SETTLEMENT.md](SETTLEMENT.md) for the window lifecycle.
 - **Errors:** `401 UNAUTHORIZED`.
 - **SDK:** [`api.settlements.list`](../packages/sdk/src/api.ts).
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { WPayApi } from "@wpay/sdk/api";
 import type { RefundRecord } from "@wpay/types";
-import { Alert, Badge, Button, Card, EmptyState, statusTone } from "@wpay/ui";
+import { Alert, Badge, Button, Card, EmptyState, TransactionHash, statusTone } from "@wpay/ui";
 import { formatAmount } from "@wpay/hooks/format";
 import { freighterAddress, signWithFreighter } from "@wpay/hooks/freighter";
 import { usePanelState } from "@wpay/hooks/tabs";
@@ -12,9 +12,11 @@ import { TableRegion } from "../components/TableRegion";
 export default function Refunds({
   api,
   merchantId,
+  network,
 }: {
   api: WPayApi;
   merchantId: string;
+  network?: string | null;
 }): React.ReactElement {
   const [items, setItems] = usePanelState<RefundRecord[]>(`m:${merchantId}:refunds:items`, []);
   const [error, setError] = usePanelState<string | null>(`m:${merchantId}:refunds:error`, null);
@@ -26,6 +28,7 @@ export default function Refunds({
     refundId?: string;
   } | null>(`m:${merchantId}:refunds:approval`, null);
   const [submitted, setSubmitted] = usePanelState<string[]>(`m:${merchantId}:refunds:submitted`, []);
+  const [confirmedHash, setConfirmedHash] = useState<string | null>(null);
   const [signing, setSigning] = useState(false);
 
   const reload = useCallback(
@@ -62,7 +65,8 @@ export default function Refunds({
           previous.includes(refundId) ? previous : [...previous, refundId],
         );
       }
-      setNotice(`Refund approval confirmed on chain: ${submitted.hash}`);
+      setConfirmedHash(submitted.hash);
+      setNotice("Refund approval confirmed on chain.");
       setApproval(null);
       await reload();
     } catch (cause) {
@@ -149,6 +153,11 @@ export default function Refunds({
     <Card title="Refund requests">
       {error ? <Alert tone="error">{error}</Alert> : null}
       {notice ? <Alert tone="success">{notice}</Alert> : null}
+      {confirmedHash ? (
+        <Alert tone="success">
+          Confirmed transaction: <TransactionHash hash={confirmedHash} network={network} />
+        </Alert>
+      ) : null}
       <div className="wp-row" style={{ marginBottom: 12 }}>
         {wallet ? (
           <span className="wp-mono">
@@ -175,6 +184,7 @@ export default function Refunds({
               <th scope="col">Reason</th>
               <th scope="col">Status</th>
               <th scope="col">Requested</th>
+              <th scope="col">Transaction</th>
               <th scope="col" />
             </tr>
           </thead>
@@ -187,6 +197,9 @@ export default function Refunds({
                   <Badge tone={statusTone(refund.status)}>{refund.status}</Badge>
                 </td>
                 <td>{new Date(refund.createdAt).toLocaleDateString()}</td>
+                <td>
+                  <TransactionHash hash={refund.txHash} network={network} truncate />
+                </td>
                 <td className="wp-row">
                   {refund.status === "PENDING" ? (
                     <>

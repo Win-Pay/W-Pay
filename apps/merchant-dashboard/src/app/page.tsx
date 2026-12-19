@@ -68,6 +68,7 @@ export default function MerchantDashboard(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [checkout, setCheckout] = useState<CheckoutBaseResolution | null>(null);
+  const [network, setNetwork] = useState<string | null>(null);
 
   useEffect(() => {
     setCheckout(resolveCheckoutBase());
@@ -98,6 +99,20 @@ export default function MerchantDashboard(): React.ReactElement {
     void loadMerchants();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.token]);
+
+  useEffect(() => {
+    if (!session.token) return;
+    let active = true;
+    void session.api
+      .health()
+      .then((health) => {
+        if (active) setNetwork(health.networkPassphrase ?? health.network ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [session.api, session.token]);
 
   if (session.configError) {
     return (
@@ -199,7 +214,7 @@ export default function MerchantDashboard(): React.ReactElement {
             ) : null}
             {tab === "payments" ? (
               <LazyPanel>
-                <PaymentsPanel api={session.api} merchantId={merchant.id} />
+                <PaymentsPanel api={session.api} merchantId={merchant.id} network={network} />
               </LazyPanel>
             ) : null}
             {tab === "invoices" ? (
@@ -207,6 +222,7 @@ export default function MerchantDashboard(): React.ReactElement {
                 <InvoicesPanel
                   api={session.api}
                   merchant={merchant}
+                  network={network}
                   checkout={checkout ?? undefined}
                 />
               </LazyPanel>
@@ -222,17 +238,17 @@ export default function MerchantDashboard(): React.ReactElement {
             ) : null}
             {tab === "refunds" ? (
               <LazyPanel>
-                <RefundsPanel api={session.api} merchantId={merchant.id} />
+                <RefundsPanel api={session.api} merchantId={merchant.id} network={network} />
               </LazyPanel>
             ) : null}
             {tab === "settlements" ? (
               <LazyPanel>
-                <SettlementsPanel api={session.api} merchantId={merchant.id} />
+                <SettlementsPanel api={session.api} merchantId={merchant.id} network={network} />
               </LazyPanel>
             ) : null}
             {tab === "subscriptions" ? (
               <LazyPanel>
-                <SubscriptionsPanel api={session.api} merchant={merchant} />
+                <SubscriptionsPanel api={session.api} merchant={merchant} network={network} />
               </LazyPanel>
             ) : null}
             {tab === "developers" ? (

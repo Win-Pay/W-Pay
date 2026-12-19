@@ -611,9 +611,11 @@ const HEALTH_RESPONSE = object(
     soroban: { type: "string", enum: ["up", "down", "not_configured"] },
     redis: { type: "string", enum: ["up", "down", "not_configured"] },
     indexer: ref("HealthIndexer"),
+    network: { type: "string", enum: ["futurenet", "testnet", "mainnet"], nullable: true },
+    networkPassphrase: { ...NULLABLE_STRING },
     contracts: { type: "object", additionalProperties: { type: "boolean" } },
   },
-  ["status", "uptimeSeconds", "version", "database", "soroban", "redis", "indexer", "contracts"],
+  ["status", "uptimeSeconds", "version", "database", "soroban", "redis", "indexer", "network", "networkPassphrase", "contracts"],
 );
 
 const READY_RESPONSE = object(

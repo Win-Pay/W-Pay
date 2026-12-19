@@ -8,6 +8,7 @@ import {
   EmptyState,
   PaginationControls,
   Spinner,
+  TransactionHash,
   statusTone,
 } from "@wpay/ui";
 import { formatAmount } from "@wpay/hooks/format";
@@ -17,9 +18,11 @@ import { TableRegion } from "../components/TableRegion";
 export default function Payments({
   api,
   merchantId,
+  network,
 }: {
   api: WPayApi;
   merchantId: string;
+  network?: string | null;
 }): React.ReactElement {
   const page = usePagination<PaymentRecord>(
     (query) => api.payments.list({ merchantId, ...query }),
@@ -51,6 +54,7 @@ export default function Payments({
                   <th scope="col">Refunded</th>
                   <th scope="col">Status</th>
                   <th scope="col">Payer</th>
+                  <th scope="col">Transaction</th>
                 </tr>
               </thead>
               <tbody>
@@ -64,6 +68,9 @@ export default function Payments({
                       <Badge tone={statusTone(payment.status)}>{payment.status}</Badge>
                     </td>
                     <td className="wp-mono">{payment.payerAddress.slice(0, 8)}…</td>
+                    <td>
+                      <TransactionHash hash={payment.txHash} network={network} truncate />
+                    </td>
                   </tr>
                 ))}
               </tbody>

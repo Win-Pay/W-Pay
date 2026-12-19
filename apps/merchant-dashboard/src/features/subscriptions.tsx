@@ -8,7 +8,7 @@ import type {
   SubscriptionRecord,
   TransactionIntent,
 } from "@wpay/types";
-import { Alert, Badge, Button, Card, EmptyState, Field, Input, statusTone } from "@wpay/ui";
+import { Alert, Badge, Button, Card, EmptyState, Field, Input, TransactionHash, statusTone } from "@wpay/ui";
 import { formatAmount } from "@wpay/hooks/format";
 import { freighterAddress, signWithFreighter } from "@wpay/hooks/freighter";
 import { usePanelState } from "@wpay/hooks/tabs";
@@ -17,9 +17,11 @@ import { TableRegion } from "../components/TableRegion";
 export default function Subscriptions({
   api,
   merchant,
+  network,
 }: {
   api: WPayApi;
   merchant: MerchantRecord;
+  network?: string | null;
 }): React.ReactElement {
   const [plans, setPlans] = usePanelState<SubscriptionPlanRecord[]>(`m:${merchant.id}:subscriptions:plans`, []);
   const [subscriptions, setSubscriptions] = usePanelState<SubscriptionRecord[]>(`m:${merchant.id}:subscriptions:subscriptions`, []);
@@ -28,6 +30,7 @@ export default function Subscriptions({
   const [intervalSecs, setIntervalSecs] = usePanelState(`m:${merchant.id}:subscriptions:intervalSecs`, "2592000");
   const [busy, setBusy] = useState(false);
   const [signing, setSigning] = useState(false);
+  const [confirmedHash, setConfirmedHash] = useState<string | null>(null);
   const [intent, setIntent] = usePanelState<TransactionIntent | null>(`m:${merchant.id}:subscriptions:intent`, null);
   const [error, setError] = usePanelState<string | null>(`m:${merchant.id}:subscriptions:error`, null);
   const [notice, setNotice] = usePanelState<string | null>(`m:${merchant.id}:subscriptions:notice`, null);
@@ -87,7 +90,8 @@ export default function Subscriptions({
       if (submitted.status !== "SUCCESS") {
         throw new Error(`transaction ${submitted.status.toLowerCase()} (${submitted.hash})`);
       }
-      setNotice(`Plan created on chain: ${submitted.hash}`);
+      setConfirmedHash(submitted.hash);
+      setNotice("Plan created on chain.");
       setIntent(null);
       await reload();
     } catch (cause) {
@@ -120,6 +124,11 @@ export default function Subscriptions({
           </div>
           {error ? <Alert tone="error">{error}</Alert> : null}
           {notice ? <Alert tone="success">{notice}</Alert> : null}
+          {confirmedHash ? (
+            <Alert tone="success">
+              Confirmed transaction: <TransactionHash hash={confirmedHash} network={network} />
+            </Alert>
+          ) : null}
           <div className="wp-row">
             <Button type="submit" loading={busy}>
               Save plan

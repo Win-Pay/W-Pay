@@ -2,11 +2,17 @@
 
 import { useCallback, useEffect } from "react";
 import type { IndexerFailureRecord, IndexerStatusRecord, WPayApi } from "@wpay/sdk/api";
-import { Alert, Button, Card, EmptyState, Stat } from "@wpay/ui";
+import { Alert, Button, Card, EmptyState, Stat, TransactionHash } from "@wpay/ui";
 import { usePanelState } from "@wpay/hooks/tabs";
 import { TableRegion } from "../components/TableRegion";
 
-export default function IndexerPanel({ api }: { api: WPayApi }): React.ReactElement {
+export default function IndexerPanel({
+  api,
+  network,
+}: {
+  api: WPayApi;
+  network?: string | null;
+}): React.ReactElement {
   const [status, setStatus] = usePanelState<IndexerStatusRecord | null>("a:indexer:status", null);
   const [failures, setFailures] = usePanelState<IndexerFailureRecord[]>("a:indexer:failures", []);
   const [error, setError] = usePanelState<string | null>("a:indexer:error", null);
@@ -91,6 +97,7 @@ export default function IndexerPanel({ api }: { api: WPayApi }): React.ReactElem
                 <th scope="col">Ledger</th>
                 <th scope="col">Kind</th>
                 <th scope="col">Reason</th>
+                <th scope="col">Transaction</th>
                 <th scope="col">Attempts</th>
                 <th scope="col" />
               </tr>
@@ -102,6 +109,9 @@ export default function IndexerPanel({ api }: { api: WPayApi }): React.ReactElem
                   <td>{failure.ledger}</td>
                   <td>{failure.kind}</td>
                   <td>{failure.reason}</td>
+                  <td>
+                    <TransactionHash hash={failure.txHash} network={network} truncate />
+                  </td>
                   <td>{failure.attempts}</td>
                   <td>
                     <Button small variant="secondary" onClick={() => void resolve(failure.id)}>

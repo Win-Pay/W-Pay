@@ -59,6 +59,7 @@ describe("HealthController resilience when PostgreSQL is unavailable (#127)", ()
   const config = {
     contracts: { paymentRouter: "CAAA" },
     env: {},
+    network: { name: "testnet", networkPassphrase: "Test SDF Network ; September 2015" },
   } as unknown as AppConfig;
 
   const controller = new HealthController(prismaDown, sorobanUp, config);
@@ -67,6 +68,8 @@ describe("HealthController resilience when PostgreSQL is unavailable (#127)", ()
     const body = await controller.health();
     expect(body.status).toBe("degraded");
     expect(body.database).toBe("down");
+    expect(body.network).toBe("testnet");
+    expect(body.networkPassphrase).toBe("Test SDF Network ; September 2015");
     expect(body.indexer).toEqual({
       status: "unavailable",
       lagSeconds: null,
@@ -95,5 +98,15 @@ describe("HealthController resilience when PostgreSQL is unavailable (#127)", ()
     expect(text).toContain("wpay_database_up 0");
     expect(text).toContain("wpay_indexer_up 0");
     expect(text).toContain("wpay_payments_total 0");
+  });
+
+  it("/health reports null network context when the config has no network", async () => {
+    const controllerWithoutNetwork = new HealthController(prismaDown, sorobanUp, {
+      contracts: {},
+      env: {},
+    } as unknown as AppConfig);
+    const body = await controllerWithoutNetwork.health();
+    expect(body.network).toBeNull();
+    expect(body.networkPassphrase).toBeNull();
   });
 });

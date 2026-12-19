@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SettlementBatchSummary, WPayApi } from "@wpay/sdk/api";
 import type { TransactionIntent, UserRole } from "@wpay/types";
-import { Alert, Badge, Button, Card, EmptyState, Field, Input, Textarea, statusTone } from "@wpay/ui";
+import { Alert, Badge, Button, Card, EmptyState, Field, Input, Textarea, TransactionHash, statusTone } from "@wpay/ui";
 import { formatAmount } from "@wpay/hooks/format";
 import { usePanelState } from "@wpay/hooks/tabs";
 import { adminCapabilities, adminOnlyReason, settlementCancelDisabled } from "../lib/permissions";
@@ -12,10 +12,12 @@ import { TableRegion } from "../components/TableRegion";
 export default function SettlementsPanel({
   api,
   role,
+  network,
   onIntent,
 }: {
   api: WPayApi;
   role?: UserRole | string | null;
+  network?: string | null;
   onIntent: (
     intent: TransactionIntent,
     description: string,
@@ -221,6 +223,7 @@ export default function SettlementsPanel({
                 <th scope="col">Period</th>
                 <th scope="col">Total</th>
                 <th scope="col">Status</th>
+                <th scope="col">Transaction</th>
                 <th scope="col">Actions</th>
               </tr>
             </thead>
@@ -235,6 +238,9 @@ export default function SettlementsPanel({
                   <td>{formatAmount(row.total)}</td>
                   <td>
                     <Badge tone={statusTone(row.status)}>{row.status}</Badge>
+                  </td>
+                  <td>
+                    <TransactionHash hash={row.txHash} network={network} truncate />
                   </td>
                   <td>
                     <div className="wp-stack" style={{ gap: 6 }}>

@@ -583,6 +583,10 @@ importers:
         version: 4.6.7
 
   packages/ui:
+    dependencies:
+      '@wpay/shared':
+        specifier: workspace:*
+        version: link:../shared
     devDependencies:
       '@types/react':
         specifier: ^19.0.2
