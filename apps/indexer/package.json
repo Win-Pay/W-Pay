@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",
-    "@stellar/stellar-sdk": "16.4.1",
+    "@stellar/stellar-sdk": "17.5.0",
     "@wpay/config": "workspace:*",
     "@wpay/database": "workspace:*",
     "@wpay/sdk": "workspace:*",

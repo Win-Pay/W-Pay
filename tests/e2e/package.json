@@ -11,7 +11,7 @@
     "clean": "rm -rf coverage"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "16.4.1",
+    "@stellar/stellar-sdk": "17.5.0",
     "@wpay/config": "workspace:*",
     "@wpay/sdk": "workspace:*",
     "@wpay/shared": "workspace:*",
