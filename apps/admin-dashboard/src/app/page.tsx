@@ -329,9 +329,9 @@ export default function AdminDashboard(): React.ReactElement {
           ) : null}
           {tab === "indexer" ? (
             <LazyPanel>
-              <IndexerPanel api={session.api} network={network} />
               <IndexerPanel
                 api={session.api}
+                network={network}
                 role={session.user?.role}
                 contracts={Object.entries(health?.contracts ?? {})
                   .filter(([, configured]) => configured)
