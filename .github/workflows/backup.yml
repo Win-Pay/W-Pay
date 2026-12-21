@@ -225,6 +225,14 @@ jobs:
       PGPASSWORD: wpay
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install PostgreSQL 16 client tools
+        # The postgres:16 service rejects dump directives emitted by newer
+        # pg_dump/pg_restore (for example SET transaction_timeout), so pin the
+        # client major version to match the server.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.16.1

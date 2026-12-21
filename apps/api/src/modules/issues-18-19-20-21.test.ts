@@ -524,6 +524,9 @@ describe("Issue #21: Subscription authorization and listing", () => {
         makeUser({ viaApiKey: true, scopedMerchantId: "m_1", stellarAddress: PAYER }),
       ),
     ).toEqual({ plan: { merchantId: "m_1" } });
+    expect(subscriptionListScope(makeUser({ viaApiKey: true }))).toEqual({
+      plan: { merchant: { ownerUserId: "u_1" } },
+    });
     expect(subscriptionListScope(makeUser({ role: "OPERATOR" }))).toEqual({});
 
     const findMany = vi.fn(async () => []);

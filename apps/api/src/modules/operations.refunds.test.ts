@@ -213,7 +213,10 @@ function lifecycleService(rowOverrides: Record<string, unknown> = {}) {
     notification,
   };
   const audit = { record: vi.fn(async () => undefined) };
-  const soroban = { approveRefundIntent: vi.fn(async () => ({ xdr: "intent" })) };
+  const soroban = {
+    approveRefundIntent: vi.fn(async () => ({ xdr: "intent" })),
+    rejectRefundIntent: vi.fn(async () => ({ xdr: "reject_intent" })),
+  };
   const service = new RefundsService(
     prisma as never,
     soroban as never,
@@ -239,6 +242,82 @@ describe("RefundsService wallet-bound approval", () => {
     expect(soroban.approveRefundIntent).not.toHaveBeenCalled();
     expect(refundUpdate).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("RefundsService lifecycle guards", () => {
+  const owner = user({ id: "owner_1", role: "MERCHANT", stellarAddress: PAYER });
+
+  it("rejects approving a REJECTED refund", async () => {
+    const { service, refundUpdate } = lifecycleService({ status: "REJECTED" });
+    await expect(service.approve(owner, "ref_1")).rejects.toMatchObject({
+      response: { code: "REFUND_ALREADY_REJECTED" },
+    });
+    expect(refundUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects approval when the refund exceeds remaining proceeds", async () => {
+    const { service } = lifecycleService({ amount: 6000n });
+    await expect(service.approve(owner, "ref_1")).rejects.toMatchObject({
+      response: { code: "REFUND_EXCEEDS_REMAINING" },
+    });
+  });
+
+  it("rejects approval when the on-chain approval intent cannot be built", async () => {
+    const linked = lifecycleService({ contractRefundId: 9n });
+    linked.soroban.approveRefundIntent.mockResolvedValueOnce(null);
+    await expect(linked.service.approve(owner, "ref_1")).rejects.toThrow(
+      "unable to build the on-chain refund approval",
+    );
+
+    const approved = lifecycleService({ status: "APPROVED", contractRefundId: 9n });
+    approved.soroban.approveRefundIntent.mockResolvedValueOnce(null);
+    await expect(approved.service.approveTransaction(owner, "ref_1")).rejects.toThrow(
+      "unable to build the on-chain refund approval",
+    );
+  });
+
+  it("requires an APPROVED refund to build an approval transaction", async () => {
+    const { service } = lifecycleService();
+    await expect(service.approveTransaction(owner, "ref_1")).rejects.toThrow(
+      "only an approved refund can be signed on chain",
+    );
+  });
+
+  it("rejects approveTransaction above remaining proceeds", async () => {
+    const { service } = lifecycleService({
+      status: "APPROVED",
+      contractRefundId: 9n,
+      amount: 6000n,
+    });
+    await expect(service.approveTransaction(owner, "ref_1")).rejects.toMatchObject({
+      response: { code: "REFUND_EXCEEDS_REMAINING" },
+    });
+  });
+
+  it("rejects rejectIntent for EXECUTED and APPROVED refunds", async () => {
+    const executed = lifecycleService({ status: "EXECUTED" });
+    await expect(executed.service.rejectIntent(owner, "ref_1", "duplicate")).rejects.toMatchObject({
+      response: { code: "REFUND_ALREADY_EXECUTED" },
+    });
+
+    const approved = lifecycleService({ status: "APPROVED" });
+    await expect(approved.service.rejectIntent(owner, "ref_1", "duplicate")).rejects.toThrow(
+      "approved refund cannot be rejected on chain",
+    );
+  });
+
+  it("requires a linked contract id and buildable rejection intent", async () => {
+    const unlinked = lifecycleService({ contractRefundId: null });
+    await expect(unlinked.service.rejectIntent(owner, "ref_1", "duplicate")).rejects.toMatchObject({
+      response: { code: "REFUND_NOT_LINKED" },
+    });
+
+    const failing = lifecycleService({ contractRefundId: 9n });
+    failing.soroban.rejectRefundIntent.mockResolvedValueOnce(null);
+    await expect(failing.service.rejectIntent(owner, "ref_1", "duplicate")).rejects.toThrow(
+      "unable to build the on-chain refund rejection",
+    );
   });
 });
 

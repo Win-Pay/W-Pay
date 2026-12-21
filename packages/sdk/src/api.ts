@@ -733,6 +733,12 @@ export class WPayApi {
       ),
     reject: (id: string, reason: string) =>
       this.http.request<RefundRecord>("POST", `/v1/refunds/${id}/reject`, { reason }),
+    rejectIntent: (id: string, reason?: string) =>
+      this.http.request<RefundIntentResponse>(
+        "POST",
+        `/v1/refunds/${id}/reject-intent`,
+        reason === undefined ? undefined : { reason },
+      ),
   };
 
   subscriptions = {

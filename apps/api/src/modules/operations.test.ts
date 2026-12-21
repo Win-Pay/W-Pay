@@ -366,5 +366,13 @@ describe("Operations controller delegation", () => {
     const subscriptionController = new SubscriptionsController(subscriptions as never);
     await subscriptionController.topUp(payer, "sub_1", { cycles: 2 });
     expect(subscriptions.topUp).toHaveBeenCalledWith(payer, "sub_1", { cycles: 2 });
+
+    const { RefundsController } = await import("./operations");
+    const refunds = { rejectIntent: vi.fn(async () => ({ refund: {}, transaction: {} })) };
+    const refundController = new RefundsController(refunds as never);
+    await refundController.rejectIntent(arbiter, "ref_1", { reason: "duplicate" });
+    await refundController.rejectIntent(arbiter, "ref_1", {});
+    expect(refunds.rejectIntent).toHaveBeenNthCalledWith(1, arbiter, "ref_1", "duplicate");
+    expect(refunds.rejectIntent).toHaveBeenNthCalledWith(2, arbiter, "ref_1", "no reason given");
   });
 });

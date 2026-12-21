@@ -54,10 +54,20 @@ fn fee_plus_net_equals_amount_and_fee_is_capped() {
             let bps = rng.bps();
             match split(amount, bps) {
                 Ok(s) => {
-                    assert_eq!(s.fee + s.net, amount, "seed {seed} amount {amount} bps {bps}");
-                    assert!(s.fee >= 0 && s.net >= 0, "seed {seed} amount {amount} bps {bps}");
+                    assert_eq!(
+                        s.fee + s.net,
+                        amount,
+                        "seed {seed} amount {amount} bps {bps}"
+                    );
+                    assert!(
+                        s.fee >= 0 && s.net >= 0,
+                        "seed {seed} amount {amount} bps {bps}"
+                    );
                     // the cap is 10%, so the fee can never exceed a tenth
-                    assert!(s.fee <= amount / 10, "seed {seed} amount {amount} bps {bps}");
+                    assert!(
+                        s.fee <= amount / 10,
+                        "seed {seed} amount {amount} bps {bps}"
+                    );
                 }
                 Err(e) => {
                     // the only failure is the multiplication overflowing
@@ -82,7 +92,10 @@ fn higher_rate_never_lowers_the_fee() {
             let (low, high) = if a <= b { (a, b) } else { (b, a) };
             let lo = split(amount.max(1), low).unwrap();
             let hi = split(amount.max(1), high).unwrap();
-            assert!(lo.fee <= hi.fee, "seed {seed} amount {amount} bps {low}..{high}");
+            assert!(
+                lo.fee <= hi.fee,
+                "seed {seed} amount {amount} bps {low}..{high}"
+            );
         }
     }
 }

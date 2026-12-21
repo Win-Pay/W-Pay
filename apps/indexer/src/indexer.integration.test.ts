@@ -494,7 +494,7 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
       }),
     ).toBe(true);
     const approved = await prisma.refund.findUniqueOrThrow({ where: { id: refund.id } });
-    expect(approved.status).toBe("APPROVED");
+    expect(approved.status).toBe("EXECUTED");
     expect(approved.txHash).toBe("f".repeat(64));
 
     expect(
@@ -873,7 +873,7 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
         payerAddress: payer,
         amount: 500n,
         reason: "monotonic",
-        status: "APPROVED",
+        status: "EXECUTED",
         contractRefundId: baseRegistry + 123n,
         decidedAt: new Date(),
       },
@@ -900,7 +900,7 @@ describe.skipIf(!hasDatabase)("indexer projections", () => {
       }),
     ).toBe(true);
     expect((await prisma.refund.findUniqueOrThrow({ where: { id: refund.id } })).status).toBe(
-      "APPROVED",
+      "EXECUTED",
     );
 
     const invoice = await prisma.invoice.create({

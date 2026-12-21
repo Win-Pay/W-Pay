@@ -19,11 +19,12 @@ The hosted deployment has 7 migrations applied; migrations
 `20261219000000_webhook_secret_encryption`,
 `20261220000000_data_retention_archives`,
 `20261221000000_authoritative_fee_tracking`,
-`20261222000000_account_lifecycle` and
+`20261222000000_account_lifecycle`,
 `20261223000000_api_key_scopes_and_pending_states`,
-`20261224000000_indexer_failure_resolution` and
-`20261224000100_user_token_version` are pending on hosted,
-while the repository contains 21 migrations. Every amount is a decimal string of
+`20261224000000_indexer_failure_resolution`,
+`20261224000100_user_token_version` and
+`20261225000000_refund_executed_status` are pending on hosted,
+while the repository contains 22 migrations. Every amount is a decimal string of
 base units (stroops for 7-decimal assets); for example `"10000000"` is `1.0000000`
 XLM. Amounts are strings because Soroban uses `i128`, which exceeds JavaScript's
 safe integer range.
@@ -40,7 +41,7 @@ safe integer range.
 - **Pagination, errors, idempotency, auth:** see the sections below. All paths in
   this document include the `/v1` global prefix.
 - **Hosted migration status:** this reference describes the repository code,
-  which has 21 migrations. The hosted database baseline is 7 migrations;
+  which has 22 migrations. The hosted database baseline is 7 migrations;
   `0008_settlement_automation`, `0009_payment_links`,
   `0010_notification_events`, `0010_refresh_token_rotated_at`,
   `0011_settlement_terminal_at`,
@@ -49,13 +50,14 @@ safe integer range.
   `20261219000000_webhook_secret_encryption`,
   `20261220000000_data_retention_archives`,
   `20261221000000_authoritative_fee_tracking`,
-  `20261222000000_account_lifecycle` and
+  `20261222000000_account_lifecycle`,
   `20261223000000_api_key_scopes_and_pending_states`,
-  `20261224000000_indexer_failure_resolution` and
-  `20261224000100_user_token_version` are pending and not
+  `20261224000000_indexer_failure_resolution`,
+  `20261224000100_user_token_version` and
+  `20261225000000_refund_executed_status` are pending and not
   applied there, so hosted behavior may lag this reference until redeployed.
 
-> **Hosted database:** the repository contains 21 migrations, including
+> **Hosted database:** the repository contains 22 migrations, including
 > `0008_settlement_automation`, `0009_payment_links`,
 > `0010_notification_events`, `0010_refresh_token_rotated_at`,
 > `0011_settlement_terminal_at`,
@@ -64,11 +66,12 @@ safe integer range.
 > `20261219000000_webhook_secret_encryption`,
 > `20261220000000_data_retention_archives`,
 > `20261221000000_authoritative_fee_tracking`,
-> `20261222000000_account_lifecycle` and
+> `20261222000000_account_lifecycle`,
 > `20261223000000_api_key_scopes_and_pending_states`,
-> `20261224000000_indexer_failure_resolution` and
-> `20261224000100_user_token_version`. The hosted Neon database
-> was last migrated at 7 migrations; all fourteen are pending there until
+> `20261224000000_indexer_failure_resolution`,
+> `20261224000100_user_token_version` and
+> `20261225000000_refund_executed_status`. The hosted Neon database
+> was last migrated at 7 migrations; all fifteen are pending there until
 > `pnpm db:migrate` runs against the unpooled URL.
 
 ## Authentication
@@ -357,7 +360,7 @@ types are in [`packages/types/src/index.ts`](../packages/types/src/index.ts) and
 | `PublicPaymentLinkRecord` | `PaymentLinkRecord` plus `merchantName`, `merchantWebsite`, `merchantDescription`, `asset`, `redeemable`. |
 | `AssetRecord` | `network` (`futurenet`/`testnet`/`mainnet`), `token`, `code` (string or `null`), `issuer`, `contractId`, `type` (`native`/`credit_alphanum4`/`credit_alphanum12` or `null`), `decimals`, `verified`, `riskLevel` (`low`/`medium`/`high`), `trustlineRequired`, `label`. |
 | `EscrowRecord` | `id`, `merchantId`, `payerAddress`, `payeeAddress`, `arbiterAddress`, `token`, `amount`, `releaseAt`, `status` (`CREATED`/`FUNDED`/`RELEASED`/`REFUNDED`/`DISPUTED`/`RESOLVED`), `contractEscrowId`, `createdAt`, `viewerRoles` (`PAYER`/`PAYEE`/`ARBITER` roles held by the authenticated wallet), `allowedActions` (action intents the caller may request now). |
-| `RefundRecord` | `id`, `paymentId`, `merchantId`, `payerAddress`, `amount`, `reason`, `status` (`PENDING`/`APPROVED`/`REJECTED`), `contractRefundId`, `txHash`, `createdAt`, `decidedAt`. |
+| `RefundRecord` | `id`, `paymentId`, `merchantId`, `payerAddress`, `amount`, `reason`, `status` (`PENDING`/`APPROVED`/`EXECUTED`/`REJECTED`), `contractRefundId`, `txHash`, `createdAt`, `decidedAt`. |
 | `SubscriptionPlanRecord` | `id`, `merchantId`, `token`, `amount`, `intervalSecs`, `active`, `planIdOnChain`, `createdAt`. |
 | `SubscriptionRecord` | `id`, `planId`, `subscriber`, `prepaid`, `cyclesCharged`, `nextDueAt`, `status` (`ACTIVE`/`CANCELLED`/`LAPSED`), `createdAt`. |
 | `NotificationRecord` | `id`, `userId` (string or `null`), `merchantId` (string or `null`), `channel` (`in_app`), `type` (lifecycle event type or `general`), `title`, `body`, `readAt` (ISO string or `null`), `entityType`, `entityId`, `metadata` (JSON-safe object or `null`), `createdAt`. The internal dedupe key is never returned. |
@@ -925,9 +928,9 @@ curl -s "$API/v1/assets?code=USDC"
 
 - **Auth:** Required (JWT bearer or API key). Allowed for the payment's payer when their authenticated `stellarAddress` equals `payment.payerAddress`, or for a caller with merchant access.
 - **Headers:** optional `Idempotency-Key` — see [Idempotency](#idempotency).
-- **Body:** [`RequestRefundSchema`](../packages/types/src/index.ts) — `paymentId` (required, min 1 char), `amount` (required, `PositiveAmountSchema`), `reason` (required, 1–128 chars).
-- **Success:** `201` — `RefundRecord` in `PENDING` status; enqueues `refund.requested` webhook. `amount` cannot exceed `payment.net - payment.refunded`.
-- **Errors:** `400 VALIDATION_FAILED`, `400 BAD_REQUEST` (`refund exceeds the merchant's unrefunded net proceeds`), `403 FORBIDDEN`, `404 NOT_FOUND` (`payment not found`).
+- **Body:** [`RequestRefundSchema`](../packages/types/src/index.ts) — `paymentId` (required, min 1 char), `amount` (required, `PositiveAmountSchema`), `reason` (required, trimmed 1–128 chars, no control characters).
+- **Success:** `201` — `RefundRecord` in `PENDING` status; enqueues `refund.requested` webhook. The payment must be `SETTLED` or `PARTIALLY_REFUNDED`; `amount` cannot exceed `payment.net - payment.refunded` minus `PENDING`/`APPROVED` refunds already reserved for the payment, evaluated while locking the payment row.
+- **Errors:** `400 VALIDATION_FAILED`, `400 BAD_REQUEST` with code `REFUND_EXCEEDS_REMAINING` (`refund exceeds the merchant's remaining refundable net proceeds`), `403 FORBIDDEN`, `404 NOT_FOUND` (`payment not found`), `409 CONFLICT` with code `PAYMENT_NOT_REFUNDABLE` (`payment in status <STATUS> cannot be refunded`).
 - **SDK:** [`api.refunds.request`](../packages/sdk/src/api.ts).
 
 #### `GET /v1/refunds`
@@ -938,7 +941,7 @@ curl -s "$API/v1/assets?code=USDC"
   - API keys — refunds of their scoped merchant (an unscoped non-staff API key is limited to merchants owned by its user);
   - authenticated wallets (JWT bearer) — refunds whose `payerAddress` equals the caller's `stellarAddress`.
   A user who owns a merchant and is also a payer sees both sets. API-key callers never gain payer visibility outside their merchant scope. Optional filters are combined with `AND` against the visibility scope, so they can narrow but never widen access.
-- **Query:** `merchantId` (optional), `status` (optional, `PENDING`/`APPROVED`/`REJECTED`), `limit` (1–100), `cursor`.
+- **Query:** `merchantId` (optional), `status` (optional, `PENDING`/`APPROVED`/`EXECUTED`/`REJECTED`), `limit` (1–100), `cursor`.
 - **Success:** `200` — `Page<RefundRecord>` newest first.
 - **Errors:** `400 VALIDATION_FAILED` (`invalid cursor`), `401 UNAUTHORIZED`.
 - **SDK:** [`api.refunds.list`](../packages/sdk/src/api.ts).
@@ -962,8 +965,8 @@ curl -s "$API/v1/assets?code=USDC"
 
 - **Auth:** Required; caller must have merchant access and settlement-wallet authority. A linked wallet address must equal the merchant's `settlementAddress`; API keys use their merchant scope. Staff without a conflicting wallet may also approve.
 - **Body:** none.
-- **Success:** `201` — `{ "refund": RefundRecord, "transaction": TransactionIntent | null }`. Marks the refund `APPROVED` with `decidedAt`, enqueues `refund.approved`; when `contractRefundId` already exists it also returns the settlement-wallet approval intent, otherwise `transaction` is `null` (sign later with `approve-transaction`).
-- **Errors:** `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (`refund is already decided`, `only the settlement wallet can approve this refund`, `unable to build the on-chain refund approval`).
+- **Success:** `201` — `{ "refund": RefundRecord, "transaction": TransactionIntent | null }`. Marks a `PENDING` refund `APPROVED` with `decidedAt`, enqueues `refund.approved`; when `contractRefundId` already exists it also returns the settlement-wallet approval intent, otherwise `transaction` is `null` (sign later with `approve-transaction`). Repeated approval while `APPROVED` is idempotent: it returns the refund and existing intent without rewriting the row, audit log or notification. Terminal `EXECUTED` and `REJECTED` refunds are refused with `409`.
+- **Errors:** `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (`REFUND_ALREADY_EXECUTED`, `REFUND_ALREADY_REJECTED`, `REFUND_EXCEEDS_REMAINING`, `only the settlement wallet can approve this refund`, `unable to build the on-chain refund approval`).
 - **SDK:** [`api.refunds.approveIntent`](../packages/sdk/src/api.ts).
 
 #### `POST /v1/refunds/:id/approve-transaction`
@@ -977,10 +980,18 @@ curl -s "$API/v1/assets?code=USDC"
 #### `POST /v1/refunds/:id/reject`
 
 - **Auth:** Required; caller must have merchant access.
-- **Body:** local body shape (not in `@wpay/types`) — `{ "reason"?: string }`; defaults to `no reason given`; no Zod length validation. Stored on the record as `"<original reason> (rejected: <reason>)"`.
-- **Success:** `201` — `RefundRecord` in `REJECTED` status with `decidedAt`.
-- **Errors:** `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (`refund is already decided`).
+- **Body:** [`RejectRefundSchema`](../packages/types/src/index.ts) — `reason` (optional, trimmed 1–128 chars, no control characters); defaults to `no reason given`.
+- **Success:** `201` — `RefundRecord` in `REJECTED` status with `decidedAt`. The refund's original `reason` is preserved; the rejection reason is recorded in the audit log and `refund.rejected` notification metadata.
+- **Errors:** `400 VALIDATION_FAILED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (`refund is already decided`, `REFUND_ALREADY_EXECUTED`).
 - **SDK:** [`api.refunds.reject`](../packages/sdk/src/api.ts).
+
+#### `POST /v1/refunds/:id/reject-intent`
+
+- **Auth:** Required; caller must have merchant access and settlement-wallet authority. A linked wallet address must equal the merchant's `settlementAddress`; API keys use their merchant scope. Staff without a conflicting wallet may also request the transaction.
+- **Body:** [`RejectRefundSchema`](../packages/types/src/index.ts) — `reason` (optional, trimmed 1–128 chars, no control characters); defaults to `no reason given`.
+- **Success:** `201` — `{ "refund": RefundRecord, "transaction": TransactionIntent }` containing the on-chain `RefundManager.reject` transaction for a linked refund. The refund row is not marked `REJECTED` until the indexer confirms the on-chain rejection.
+- **Errors:** `400 VALIDATION_FAILED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (`REFUND_ALREADY_EXECUTED`, `approved refund cannot be rejected on chain`, `REFUND_NOT_LINKED` when `contractRefundId` is absent, `only the settlement wallet can approve this refund`, `unable to build the on-chain refund rejection`).
+- **SDK:** [`api.refunds.rejectIntent`](../packages/sdk/src/api.ts).
 
 ### Subscriptions
 
@@ -1022,8 +1033,8 @@ curl -s "$API/v1/assets?code=USDC"
 
 - **Auth:** Required (JWT bearer or API key); when a wallet is linked, it must match `subscriber`.
 - **Body:** none.
-- **Success:** `201` — `TransactionIntent` for the subscriber to cancel.
-- **Errors:** `404 NOT_FOUND`, `409 CONFLICT` (`only the subscriber can cancel`, `subscription has no on-chain id`, `unable to build cancellation`).
+- **Success:** `201` — `TransactionIntent` for the subscriber to cancel an `ACTIVE`/`LAPSED` subscription.
+- **Errors:** `404 NOT_FOUND`, `409 CONFLICT` (`only the subscriber can cancel`, `subscription is already cancelled`, `pending subscription cannot be cancelled before on-chain confirmation`, `subscription has no on-chain id`, `unable to build cancellation`).
 - **SDK:** [`api.subscriptions.cancelIntent`](../packages/sdk/src/api.ts).
 
 #### `POST /v1/subscriptions/:id/top-up`

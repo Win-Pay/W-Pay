@@ -11,7 +11,7 @@ Vercel projects in the `w-pay` team:
 | `wpay-admin` | `apps/admin-dashboard` | https://wpay-admin.vercel.app |
 
 As of 2026-11-13 the API is live on Vercel with Neon Postgres and Upstash Redis
-marketplace integrations, all 7 migrations then existing applied (the repository now has 21 migrations), and
+marketplace integrations, all 7 migrations then existing applied (the repository now has 22 migrations), and
 the 16 Testnet contract ids configured. The repository now contains
 `0008_settlement_automation`, `0009_payment_links`,
 `0010_notification_events`, `0010_refresh_token_rotated_at`,
@@ -21,10 +21,11 @@ the 16 Testnet contract ids configured. The repository now contains
 `20261219000000_webhook_secret_encryption`,
 `20261220000000_data_retention_archives`,
 `20261221000000_authoritative_fee_tracking`,
-`20261222000000_account_lifecycle` and
+`20261222000000_account_lifecycle`,
 `20261223000000_api_key_scopes_and_pending_states`,
-`20261224000000_indexer_failure_resolution` and
-`20261224000100_user_token_version`; all fourteen are pending and none is applied to
+`20261224000000_indexer_failure_resolution`,
+`20261224000100_user_token_version` and
+`20261225000000_refund_executed_status`; all fifteen are pending and none is applied to
 Neon and the API has not been redeployed with automatic settlement, indexer
 replay/consistency, `/v1/assets`, `/v1/payment-links` or the notification inbox
 schema. Run `pnpm db:migrate`

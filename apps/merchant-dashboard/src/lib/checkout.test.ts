@@ -56,6 +56,29 @@ describe("resolveCheckoutBase", () => {
     expect(checkoutBase({ configured: "", hostname: "merchant.example.com" }).baseUrl).toBeNull();
   });
 
+  it("reads the configured environment variable when no value is passed", () => {
+    const previous = process.env.NEXT_PUBLIC_CHECKOUT_URL;
+    process.env.NEXT_PUBLIC_CHECKOUT_URL = "https://env-checkout.example.com";
+    try {
+      expect(resolveCheckoutBase({ hostname: "merchant.example.com" })).toEqual({
+        ok: true,
+        baseUrl: "https://env-checkout.example.com",
+        error: null,
+      });
+    } finally {
+      if (previous === undefined) delete process.env.NEXT_PUBLIC_CHECKOUT_URL;
+      else process.env.NEXT_PUBLIC_CHECKOUT_URL = previous;
+    }
+  });
+
+  it("defaults the hostname to localhost outside a browser", () => {
+    expect(resolveCheckoutBase({ configured: "" })).toEqual({
+      ok: true,
+      baseUrl: "http://localhost:3000",
+      error: null,
+    });
+  });
+
   it("only builds links from a valid resolution", () => {
     const valid = resolveCheckoutBase({ configured: "https://checkout.example.com" });
     expect(invoiceCheckoutUrl(valid, "INV-1")).toBe("https://checkout.example.com/?invoice=INV-1");

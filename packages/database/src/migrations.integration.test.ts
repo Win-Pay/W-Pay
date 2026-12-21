@@ -46,6 +46,7 @@ const MIGRATIONS = [
   "20261223000000_api_key_scopes_and_pending_states",
   "20261224000000_indexer_failure_resolution",
   "20261224000100_user_token_version",
+  "20261225000000_refund_executed_status",
 ] as const;
 
 const ID = {
@@ -2013,6 +2014,44 @@ describe.skipIf(!connectionString)("PostgreSQL migration regression", () => {
         ID.user,
       );
       assert.equal(bumped[0]?.tokenVersion, 1);
+    });
+  });
+
+  it("20261225000000_refund_executed_status adds EXECUTED without altering existing rows", async () => {
+    const stage = "20261225000000_refund_executed_status";
+    const check = <T>(assertion: string, fn: () => Promise<T> | T) => step(stage, assertion, fn);
+    await check("prisma migrate deploy", () => applyMigration(stage));
+    await check("baseline rows preserved", () => assertBaselinePreserved(stage));
+    await check("RefundStatus accepts EXECUTED and existing refunds keep their status", async () => {
+      const values = await rows<{ enumlabel: string }>(
+        `SELECT e.enumlabel
+           FROM pg_enum e
+           JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'RefundStatus'
+          ORDER BY e.enumsortorder`,
+      );
+      assert.deepEqual(
+        values.map((entry) => entry.enumlabel),
+        ["PENDING", "APPROVED", "REJECTED", "EXECUTED"],
+      );
+      const existing = await rows<{ status: string }>(
+        `SELECT "status" FROM "Refund" WHERE "id" = $1`,
+        ID.refund,
+      );
+      assert.equal(existing[0]?.status, "APPROVED");
+      await prisma.$executeRawUnsafe(
+        `UPDATE "Refund" SET "status" = 'EXECUTED' WHERE "id" = $1`,
+        ID.refund,
+      );
+      const executed = await rows<{ status: string }>(
+        `SELECT "status" FROM "Refund" WHERE "id" = $1`,
+        ID.refund,
+      );
+      assert.equal(executed[0]?.status, "EXECUTED");
+      await prisma.$executeRawUnsafe(
+        `UPDATE "Refund" SET "status" = 'APPROVED' WHERE "id" = $1`,
+        ID.refund,
+      );
     });
   });
 

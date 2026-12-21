@@ -155,7 +155,7 @@ pnpm db:migrate     # prisma migrate deploy
 
 Run migrations before rolling pods. Take a backup first; a failed migration is
 not automatically reversible. Seed only the first time. The repository currently
-has 21 migrations: `0008_settlement_automation` adds settlement batch/entry
+has 22 migrations: `0008_settlement_automation` adds settlement batch/entry
 columns and indexes, `0009_payment_links` adds payment links plus the nullable
 `Invoice.paymentLinkId` link, `0010_notification_events` adds notification
 event metadata, the dedupe key and inbox indexes (`type`, `entityType`,
@@ -175,11 +175,12 @@ soft-delete metadata, `20261220000000_data_retention_archives` adds the
 `20261223000000_api_key_scopes_and_pending_states` backfills `ApiKey.scopes`
 with read-only defaults and adds `PENDING` subscription/settlement states,
 `20261224000000_indexer_failure_resolution` adds nullable
-`IndexerFailure.resolvedBy` and `IndexerFailure.resolutionNote`, and
+`IndexerFailure.resolvedBy` and `IndexerFailure.resolutionNote`,
 `20261224000100_user_token_version` adds `User.tokenVersion` with a default of
-0.
+0, and `20261225000000_refund_executed_status` adds `EXECUTED` to
+`RefundStatus` for on-chain execution tracking.
 These migrations are additive. The hosted Vercel/Neon
-deployment was last migrated at 7, so all fourteen post-0007 migrations are
+deployment was last migrated at 7, so all fifteen post-0007 migrations are
 pending; run `pnpm db:migrate` against Neon before deploying the API code that
 uses them. The API encrypts legacy webhook secrets and clears their plaintext
 values in bounded startup batches. For this migration, configure the active key
@@ -208,7 +209,7 @@ authorization that are not available in this workspace:
 DATABASE_URL='postgresql://<owner>@<neon-host>/<db>?sslmode=require' pnpm db:migrate
 ```
 
-Then confirm 21 applied migrations and redeploy the API before calling any
+Then confirm 22 applied migrations and redeploy the API before calling any
 settlement-automation or payment-link/asset endpoint. Do not mark the hosted
 migration complete until that command succeeds and the deployed API stops
 returning `404` for the new routes.

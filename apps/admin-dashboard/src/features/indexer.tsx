@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import type { IndexerFailureRecord, IndexerStatusRecord, WPayApi } from "@wpay/sdk/api";
 import { Alert, Button, Card, EmptyState, Stat, TransactionHash } from "@wpay/ui";
 import type { UserRole } from "@wpay/types";
-import { Alert, Button, Card, EmptyState, Stat } from "@wpay/ui";
 import { usePanelState } from "@wpay/hooks/tabs";
 import { TableRegion } from "../components/TableRegion";
 import IndexerConsistencyPanel from "./indexer-consistency";
@@ -13,13 +12,11 @@ import IndexerReplayPanel from "./indexer-replay";
 export default function IndexerPanel({
   api,
   network,
-}: {
-  api: WPayApi;
-  network?: string | null;
   role,
   contracts = [],
 }: {
   api: WPayApi;
+  network?: string | null;
   role?: UserRole | string | null;
   contracts?: string[];
 }): React.ReactElement {

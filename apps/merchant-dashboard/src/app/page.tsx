@@ -125,6 +125,8 @@ export default function MerchantDashboard(): React.ReactElement {
       active = false;
     };
   }, [session.api, session.token]);
+
+  useEffect(() => {
     let active = true;
     setEffectiveFee(null);
     setFeeRateError(null);

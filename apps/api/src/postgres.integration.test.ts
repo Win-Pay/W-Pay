@@ -1052,6 +1052,7 @@ describe.skipIf(!hasDatabase)("API against PostgreSQL", () => {
 
   describe("refunds", () => {
     let refundId = "";
+    let refundPaymentId = "";
     let payerToken = "";
     let strangerToken = "";
     let scopedKey = "";
@@ -1086,13 +1087,31 @@ describe.skipIf(!hasDatabase)("API against PostgreSQL", () => {
       expect(key.status).toBe(201);
       created.apiKeys.push(key.body.id);
       scopedKey = key.body.key;
+
+      const payment = await json<{ payment: { id: string } }>(harness.baseUrl, "/payments", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          merchantId,
+          token: contractAddress(),
+          amount: "10000000",
+          payerAddress: payer,
+        },
+      });
+      expect(payment.status).toBe(201);
+      refundPaymentId = payment.body.payment.id;
+      created.payments.push(refundPaymentId);
+      await harness.prisma.payment.update({
+        where: { id: refundPaymentId },
+        data: { status: "SETTLED" },
+      });
     }, 60_000);
 
     it("requests a refund within the unrefunded amount", async () => {
       const response = await json<{ id: string; status: string }>(harness.baseUrl, "/refunds", {
         method: "POST",
         token: adminToken,
-        body: { paymentId, amount: "1000000", reason: "integration test refund" },
+        body: { paymentId: refundPaymentId, amount: "1000000", reason: "integration test refund" },
       });
       expect(response.status).toBe(201);
       expect(response.body.status).toBe("PENDING");
@@ -1104,7 +1123,7 @@ describe.skipIf(!hasDatabase)("API against PostgreSQL", () => {
       const response = await json(harness.baseUrl, "/refunds", {
         method: "POST",
         token: adminToken,
-        body: { paymentId, amount: "999999999", reason: "too much" },
+        body: { paymentId: refundPaymentId, amount: "999999999", reason: "too much" },
       });
       expect(response.status).toBe(400);
     });

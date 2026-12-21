@@ -723,6 +723,10 @@ describe.skipIf(!hasDatabase)("API on-chain write path", () => {
         },
       });
       created.payments.push(pending.body.payment.id);
+      await prisma.payment.update({
+        where: { id: pending.body.payment.id },
+        data: { status: "SETTLED" },
+      });
       const request = await json<{ id: string }>(baseUrl, "/refunds", {
         method: "POST",
         token: adminToken,
@@ -758,13 +762,14 @@ describe.skipIf(!hasDatabase)("API on-chain write path", () => {
       expect(approved.body.refund.status).toBe("APPROVED");
       expect(approved.body.transaction).toBeNull();
 
-      const replay = await json<{ message: string }>(
+      const replay = await json<{ refund: { status: string }; transaction: null }>(
         baseUrl,
         `/refunds/${request.body.id}/approve`,
         { method: "POST", token: adminToken },
       );
-      expect(replay.status).toBe(409);
-      expect(replay.body.message).toContain("already decided");
+      expect(replay.status).toBe(201);
+      expect(replay.body.refund.status).toBe("APPROVED");
+      expect(replay.body.transaction).toBeNull();
 
       const retry = await json<{ code: string; message: string }>(
         baseUrl,
@@ -817,7 +822,11 @@ describe.skipIf(!hasDatabase)("API on-chain write path", () => {
       );
       expect(rejected.status).toBe(201);
       expect(rejected.body.status).toBe("REJECTED");
-      expect(rejected.body.reason).toContain("duplicate");
+      expect(rejected.body.reason).toBe("late");
+      const notification = await prisma.notification.findFirstOrThrow({
+        where: { entityId: request.body.id, type: "refund.rejected" },
+      });
+      expect(notification.metadata).toMatchObject({ reason: "duplicate" });
     });
   });
 
@@ -855,11 +864,13 @@ describe.skipIf(!hasDatabase)("API on-chain write path", () => {
         { method: "POST", token: walletToken },
       );
       expect(missingChainId.status).toBe(409);
-      expect(missingChainId.body.message).toContain("no on-chain id");
+      expect(missingChainId.body.message).toContain(
+        "pending subscription cannot be cancelled before on-chain confirmation",
+      );
 
       await prisma.subscription.update({
         where: { id: subscriptionId },
-        data: { contractSubId: 88n },
+        data: { contractSubId: 88n, status: "ACTIVE" },
       });
       const cancelled = await json<{ method: string; xdr: string }>(
         baseUrl,

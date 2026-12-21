@@ -199,8 +199,10 @@ apply conditional updates from an allowed source state and treat a terminal
 record as already applied:
 
 - refunded amounts are monotonic; a stale `refund` event cannot lower `refunded`.
-- refund decisions apply only while `PENDING`; a later stale request/approval
-  cannot reopen an `APPROVED` or `REJECTED` refund.
+- refund lifecycle moves forward only (`PENDING → APPROVED → EXECUTED` or
+  `PENDING → REJECTED`); `refund.approved` records on-chain execution as
+  `EXECUTED`, and a stale event cannot reopen or overwrite an `EXECUTED` or
+  `REJECTED` refund.
 - invoices move to `PAID`/`CANCELLED`/`EXPIRED` only from `OPEN`.
 - escrows and subscriptions advance from their current state; a replayed
   `created`/`charged` event is a no-op.

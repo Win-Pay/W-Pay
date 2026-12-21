@@ -265,7 +265,7 @@ const REFUND_RECORD = object(
     token: { type: "string" },
     amount: STRING_I128,
     reason: { type: "string" },
-    status: { type: "string", enum: ["PENDING", "APPROVED", "REJECTED"] },
+    status: { type: "string", enum: ["PENDING", "APPROVED", "EXECUTED", "REJECTED"] },
     contractRefundId: NULLABLE_STRING,
     txHash: NULLABLE_STRING,
     createdAt: TIMESTAMP,

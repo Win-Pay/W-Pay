@@ -27,7 +27,7 @@ still uses the original contract ids until the owner updates its environment.
 | End-to-end payment | **verified on Testnet** | tx `db354f7f…e47d`, ledger 5698164, event + balances checked |
 | API payment confirmation | **verified locally against Testnet** | payment `SETTLED`, `contractPaymentId=1`, fee/net `250000`/`9750000`; see the invoice-memo qualification below |
 | API | **hosted** | <https://wpay-api-six.vercel.app> — `/v1/health` and `/v1/health/ready` 200; Neon and Soroban up; 16/16 contract flags |
-| Postgres | **hosted** | Neon `neon-citrine-compass`, 7 migrations applied; repository has 21 migrations (`0008_settlement_automation`, `0009_payment_links`, `0010_notification_events`, `0010_refresh_token_rotated_at`, `0011_settlement_terminal_at`, `20261218000000_settlement_terminal_and_indexer_gap`, `20261219000000_webhook_delivery_deduplication`, `20261219000000_webhook_secret_encryption`, `20261220000000_data_retention_archives`, `20261221000000_authoritative_fee_tracking`, `20261222000000_account_lifecycle`, `20261223000000_api_key_scopes_and_pending_states`, `20261224000000_indexer_failure_resolution` and `20261224000100_user_token_version` pending owner deployment; see [docs/DEPLOYMENT_VERIFICATION.md](docs/DEPLOYMENT_VERIFICATION.md)) |
+| Postgres | **hosted** | Neon `neon-citrine-compass`, 7 migrations applied; repository has 22 migrations (`0008_settlement_automation`, `0009_payment_links`, `0010_notification_events`, `0010_refresh_token_rotated_at`, `0011_settlement_terminal_at`, `20261218000000_settlement_terminal_and_indexer_gap`, `20261219000000_webhook_delivery_deduplication`, `20261219000000_webhook_secret_encryption`, `20261220000000_data_retention_archives`, `20261221000000_authoritative_fee_tracking`, `20261222000000_account_lifecycle`, `20261223000000_api_key_scopes_and_pending_states`, `20261224000000_indexer_failure_resolution`, `20261224000100_user_token_version` and `20261225000000_refund_executed_status` pending owner deployment; see [docs/DEPLOYMENT_VERIFICATION.md](docs/DEPLOYMENT_VERIFICATION.md)) |
 | Redis | **hosted** | Upstash `upstash-kv-indigo-marble`, used for rate limits and login lockout |
 | Indexer | **scheduled catch-up** | daily Vercel cron plus 15-minute GitHub Actions run; not a resident worker (see README). Replay/consistency code is local and not redeployed |
 | Checkout UI | **hosted against the API** | <https://wpay-web.vercel.app> |
@@ -53,10 +53,11 @@ migrations `0008_settlement_automation`, `0009_payment_links`,
 `20261219000000_webhook_secret_encryption`,
 `20261220000000_data_retention_archives`,
 `20261221000000_authoritative_fee_tracking`,
-`20261222000000_account_lifecycle` and
+`20261222000000_account_lifecycle`,
 `20261223000000_api_key_scopes_and_pending_states`,
-`20261224000000_indexer_failure_resolution` and
-`20261224000100_user_token_version` are still pending. See
+`20261224000000_indexer_failure_resolution`,
+`20261224000100_user_token_version` and
+`20261225000000_refund_executed_status` are still pending. See
 [docs/DEPLOYMENT_VERIFICATION.md](docs/DEPLOYMENT_VERIFICATION.md).
 
 ## Source-matched Testnet contract deployment (2026-12-18)

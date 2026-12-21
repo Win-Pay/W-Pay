@@ -221,6 +221,21 @@ describe("WPayApi", () => {
     expect(init?.body).toBeUndefined();
   });
 
+  it("builds a refund rejection transaction with an optional reason", async () => {
+    const { api, fetchImpl } = client(() =>
+      jsonResponse({
+        refund: { id: "ref_1", payerAddress: "GPAYER", status: "PENDING" },
+        transaction: { xdr: "reject_xdr" },
+      }),
+    );
+    const result = await api.refunds.rejectIntent("ref_1", "invalid claim");
+    expect(result.transaction?.xdr).toBe("reject_xdr");
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.wpay.test/v1/refunds/ref_1/reject-intent");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ reason: "invalid claim" });
+  });
+
   it("lists notifications with filters and cursor pagination", async () => {
     const { api, fetchImpl } = client(() =>
       jsonResponse({

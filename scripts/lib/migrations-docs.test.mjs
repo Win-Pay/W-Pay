@@ -25,10 +25,10 @@ const operationalDocs = [
   "docs/MIGRATIONS.md",
 ];
 
-test("repository has the documented twenty-one migrations", () => {
-  assert.equal(migrationNames.length, 21, `unexpected migration set: ${migrationNames.join(", ")}`);
+test("repository has the documented twenty-two migrations", () => {
+  assert.equal(migrationNames.length, 22, `unexpected migration set: ${migrationNames.join(", ")}`);
   assert.equal(migrationNames[0], "0001_init");
-  assert.equal(migrationNames.at(-1), "20261224000100_user_token_version");
+  assert.equal(migrationNames.at(-1), "20261225000000_refund_executed_status");
 });
 
 test("operational docs reference 0010 and avoid stale counts", () => {
@@ -52,11 +52,16 @@ test("operational docs reference 0010 and avoid stale counts", () => {
     /has 19 migrations/i,
     /confirm 19 applied migrations/i,
     /0001_init\s+…\s+20261223000000_api_key_scopes_and_pending_states/,
+    /\b21 migrations\b/i,
+    /has 21 migrations/i,
+    /confirm 21 applied migrations/i,
+    /0001_init\s+…\s+20261224000100_user_token_version/,
+    /0001_init\s+\.\.\.\s+20261224000100_user_token_version/,
   ];
   for (const doc of operationalDocs) {
     const contents = read(doc);
     assert.match(contents, /0010_notification_events/, `${doc} must mention migration 0010_notification_events`);
-    assert.match(contents, /\b21\b/, `${doc} must state the current 21-migration count`);
+    assert.match(contents, /\b22\b/, `${doc} must state the current 22-migration count`);
     for (const pattern of stalePatterns) {
       assert.doesNotMatch(contents, pattern, `${doc} still contains stale migration text: ${pattern}`);
     }
@@ -74,6 +79,7 @@ test("hosted status docs name all pending migrations", () => {
       "0010_refresh_token_rotated_at",
       "0011_settlement_terminal_at",
       "20261218000000_settlement_terminal_and_indexer_gap",
+      "20261225000000_refund_executed_status",
     ]) {
       assert.match(flat, new RegExp(name), `${doc} must mention ${name}`);
     }
@@ -92,6 +98,7 @@ test("canonical migration runbook contains the verification checklist and its co
     "0008_settlement_automation",
     "0009_payment_links",
     "0010_notification_events",
+    "20261225000000_refund_executed_status",
     "Notification",
     "dedupeKey",
     "_prisma_migrations",
