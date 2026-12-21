@@ -38,12 +38,12 @@
   },
   "devDependencies": {
     "@swc-node/register": "^1.12.1",
-    "@swc/core": "^1.16.22",
+    "@swc/core": "^1.16.31",
     "@types/bcryptjs": "^2.4.6",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
     "@types/swagger-ui-express": "^4.1.7",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.16",
     "unplugin-swc": "^1.6.0"
   }
 }
