@@ -44,7 +44,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.0",
-    "@prisma/client": "6.19.3",
+    "@prisma/client": "7.10.1",
     "@swc/core": "1.16.22",
     "@types/node": "^22.10.2",
     "@vitest/coverage-v8": "2.1.9",
