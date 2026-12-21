@@ -196,7 +196,7 @@ export const EscrowResolveSchema = z.object({
 }).strict();
 export type EscrowResolveInput = z.infer<typeof EscrowResolveSchema>;
 
-export const refundStatuses = ["PENDING", "APPROVED", "REJECTED"] as const;
+export const refundStatuses = ["PENDING", "APPROVED", "EXECUTED", "REJECTED"] as const;
 export const RefundStatusSchema = z.enum(refundStatuses);
 export type RefundStatus = z.infer<typeof RefundStatusSchema>;
 
@@ -281,6 +281,7 @@ export const webhookEvents = [
   "escrow.disputed",
   "refund.requested",
   "refund.approved",
+  "refund.rejected",
   "subscription.charged",
   "merchant.status_changed",
 ] as const;
@@ -367,6 +368,15 @@ export interface WebhookEventDataMap {
     paymentId: string;
     merchantId: string;
     amount: string;
+    contractRefundId: string;
+    txHash: string;
+  };
+  "refund.rejected": {
+    refundId: string;
+    paymentId: string;
+    merchantId: string;
+    amount: string;
+    reason: string;
     contractRefundId: string;
     txHash: string;
   };
@@ -646,24 +656,25 @@ export const CreateEscrowSchema = z.object({
 });
 export type CreateEscrowInput = z.infer<typeof CreateEscrowSchema>;
 
+export const RefundReasonSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .refine(
+    (value) => !/[\u0000-\u001f\u007f]/.test(value),
+    "reason must not contain control characters",
+  );
+
 export const RequestRefundSchema = z.object({
   paymentId: z.string().min(1),
   amount: PositiveAmountSchema,
-  reason: z.string().min(1).max(128),
+  reason: RefundReasonSchema,
 });
 export type RequestRefundInput = z.infer<typeof RequestRefundSchema>;
 
 export const RejectRefundSchema = z.object({
-  reason: z
-    .string()
-    .trim()
-    .min(1)
-    .max(128)
-    .refine(
-      (value) => !/[\u0000-\u001f\u007f]/.test(value),
-      "reason must not contain control characters",
-    )
-    .optional(),
+  reason: RefundReasonSchema.optional(),
 }).strict();
 export type RejectRefundInput = z.infer<typeof RejectRefundSchema>;
 

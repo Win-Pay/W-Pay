@@ -67,7 +67,7 @@ function escrowRow(overrides: Record<string, unknown> = {}) {
     status: "FUNDED",
     contractEscrowId: 42n,
     createdAt: new Date("2026-12-17T00:00:00.000Z"),
-    merchant: { id: "m_1", ownerUserId: "u_owner" },
+    merchant: { id: "m_1", ownerUserId: "u_owner", status: "ACTIVE" },
     ...overrides,
   };
 }
@@ -76,7 +76,7 @@ function build(row = escrowRow()) {
   const intent = { id: "intent_1" };
   const prisma = {
     merchant: {
-      findUnique: vi.fn(async () => ({ id: "m_1", ownerUserId: "u_owner" })),
+      findUnique: vi.fn(async () => ({ id: "m_1", ownerUserId: "u_owner", status: "ACTIVE" })),
     },
     escrow: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({

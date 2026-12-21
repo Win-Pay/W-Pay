@@ -24,6 +24,7 @@ const MERCHANT = {
   registryId: 7n,
   ownerAddress: PAYER,
   feeBps: 250,
+  status: "ACTIVE",
   name: "Acme",
   website: null,
   description: null,

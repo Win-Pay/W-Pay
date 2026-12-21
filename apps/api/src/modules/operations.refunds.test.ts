@@ -176,7 +176,7 @@ function lifecycleService(rowOverrides: Record<string, unknown> = {}) {
     ...row,
     status: "PENDING",
     merchant,
-    payment: { token: "TOKEN" },
+    payment: { token: "TOKEN", status: "SETTLED", net: 5000n, refunded: 0n },
     ...rowOverrides,
   };
   const payment = {
@@ -185,6 +185,7 @@ function lifecycleService(rowOverrides: Record<string, unknown> = {}) {
     merchant,
     payerAddress: PAYER,
     token: "TOKEN",
+    status: "SETTLED",
     net: 5000n,
     refunded: 0n,
   };

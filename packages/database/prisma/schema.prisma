@@ -59,6 +59,7 @@ enum EscrowStatus {
 enum RefundStatus {
   PENDING
   APPROVED
+  EXECUTED
   REJECTED
 }
 

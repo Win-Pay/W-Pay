@@ -2,6 +2,7 @@ import {
   ArgumentMetadata,
   BadRequestException,
   CanActivate,
+  ConflictException,
   createParamDecorator,
   ExecutionContext,
   ForbiddenException,
@@ -490,6 +491,46 @@ export function requireMerchantAccess(
   merchant: MerchantScope,
 ): void {
   if (!canAccessMerchant(user, merchant)) throw new ForbiddenException("merchant access denied");
+}
+
+/**
+ * Shared merchant lifecycle policy for payable/collection flows.
+ * Only ACTIVE merchants may issue new payment flows (payments, invoices,
+ * payment links, escrows, subscriptions). Refunds and settlement of already
+ * collected funds remain permitted during SUSPENDED/CLOSED states so existing
+ * obligations can still be settled or refunded.
+ */
+export function assertMerchantActive(
+  merchant: { status: string },
+  action = "perform this action",
+): void {
+  if (merchant.status === "ACTIVE") return;
+  throw new ConflictException({
+    statusCode: 409,
+    code: "MERCHANT_NOT_ACTIVE",
+    message: `merchant is not active (status: ${merchant.status}); cannot ${action}`,
+  });
+}
+
+/**
+ * Fails closed unless the caller has a verified Stellar address matching the
+ * target subscriber, and respects merchant-scoped API key boundaries.
+ */
+export function requireSubscriberOwnership(
+  user: AuthUser,
+  subscriber: string,
+  merchantId?: string,
+  message = "subscriber must match the authenticated wallet",
+): string {
+  if (
+    user.viaApiKey &&
+    user.scopedMerchantId !== null &&
+    merchantId !== undefined &&
+    user.scopedMerchantId !== merchantId
+  ) {
+    throw new ForbiddenException("merchant access denied");
+  }
+  return requireWalletAddress(user, subscriber, message);
 }
 
 /** Wrap a promise so a failing side effect never breaks the request. */

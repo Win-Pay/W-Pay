@@ -1364,26 +1364,26 @@ export async function applyProjection(
 
     case "refund.approved":
     case "refund.rejected": {
-      const target = projection.type === "refund.approved" ? "APPROVED" : "REJECTED";
+      const approved = projection.type === "refund.approved";
+      const target = approved ? "EXECUTED" : "REJECTED";
       const contractRefundId = BigInt(projection.contractRefundId);
       const candidates = await tx.refund.findMany({
-        where: { contractRefundId, status: "PENDING" },
+        where: { contractRefundId, status: { in: ["PENDING", "APPROVED"] } },
         take: 2,
       });
       const refund = single(candidates);
       const result = await tx.refund.updateMany({
-        // Only a pending refund can be decided; a retried old decision must
-        // not overwrite the decision that actually landed on chain.
-        where: { contractRefundId, status: "PENDING" },
+        // Pending or off-chain approved refunds finalize on chain; a replayed
+        // decision must not overwrite a terminal EXECUTED/REJECTED row.
+        where: { contractRefundId, status: { in: ["PENDING", "APPROVED"] } },
         data: {
           status: target,
           txHash: projection.txHash,
-          decidedAt: new Date(),
+          decidedAt: refund?.decidedAt ?? new Date(),
         },
       });
       if (result.count > 0) {
         if (refund) {
-          const approved = projection.type === "refund.approved";
           notify?.({
             type: projection.type,
             title: approved ? "Refund approved" : "Refund rejected",
@@ -1415,6 +1415,21 @@ export async function applyProjection(
                 txHash: projection.txHash,
               },
             });
+          } else {
+            webhook?.({
+              merchantId: refund.merchantId,
+              event: "refund.rejected",
+              dedupeKey: `${refund.id}:${projection.txHash}`,
+              payload: {
+                refundId: refund.id,
+                paymentId: refund.paymentId,
+                merchantId: refund.merchantId,
+                amount: refund.amount.toString(),
+                reason: refund.reason,
+                contractRefundId: projection.contractRefundId,
+                txHash: projection.txHash,
+              },
+            });
           }
         }
         return true;
@@ -1425,24 +1440,41 @@ export async function applyProjection(
           take: 1,
         })
       )[0] ?? null;
-      if (existing && projection.type === "refund.approved") {
-        webhook?.({
-          merchantId: existing.merchantId,
-          event: "refund.approved",
-          dedupeKey: `${existing.id}:${projection.txHash}`,
-          payload: {
-            refundId: existing.id,
-            paymentId: existing.paymentId,
+      if (existing) {
+        if (approved) {
+          webhook?.({
             merchantId: existing.merchantId,
-            amount: existing.amount.toString(),
-            contractRefundId: projection.contractRefundId,
-            txHash: projection.txHash,
-          },
-        });
+            event: "refund.approved",
+            dedupeKey: `${existing.id}:${projection.txHash}`,
+            payload: {
+              refundId: existing.id,
+              paymentId: existing.paymentId,
+              merchantId: existing.merchantId,
+              amount: existing.amount.toString(),
+              contractRefundId: projection.contractRefundId,
+              txHash: projection.txHash,
+            },
+          });
+        } else {
+          webhook?.({
+            merchantId: existing.merchantId,
+            event: "refund.rejected",
+            dedupeKey: `${existing.id}:${projection.txHash}`,
+            payload: {
+              refundId: existing.id,
+              paymentId: existing.paymentId,
+              merchantId: existing.merchantId,
+              amount: existing.amount.toString(),
+              reason: existing.reason,
+              contractRefundId: projection.contractRefundId,
+              txHash: projection.txHash,
+            },
+          });
+        }
       }
       if (existing !== null) return true;
       const decided = await tx.refund.count({
-        where: { contractRefundId, status: { in: ["APPROVED", "REJECTED"] } },
+        where: { contractRefundId, status: { in: ["EXECUTED", "REJECTED"] } },
       });
       return decided > 0;
     }

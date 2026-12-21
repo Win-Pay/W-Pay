@@ -40,6 +40,7 @@ import {
   CurrentUser,
   Public,
   ZodPipe,
+  assertMerchantActive,
   merchantScopeWhere,
   pageCursor,
   requireMerchantAccess,
@@ -138,6 +139,7 @@ export class InvoicesService {
         const merchant = await this.prisma.merchant.findUnique({ where: { id: input.merchantId } });
         if (!merchant) throw new NotFoundException("merchant not found");
         requireMerchantAccess(user, merchant);
+        assertMerchantActive(merchant, "create invoices");
         if (input.dueAt.getTime() <= Date.now()) {
           throw new ConflictException("dueAt must be in the future");
         }
@@ -269,6 +271,7 @@ export class InvoicesService {
       include: { merchant: true },
     });
     if (!row) throw new NotFoundException("invoice not found");
+    assertMerchantActive(row.merchant, "pay invoices");
     if (row.status !== "OPEN") throw new ConflictException("invoice is not open");
     if (row.dueAt.getTime() < Date.now()) {
       // Persist the expiry so public listings stop advertising a payable invoice.

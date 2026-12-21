@@ -10,6 +10,7 @@ const MERCHANT = {
   id: "m_1",
   ownerUserId: "u_1",
   registryId: 7n,
+  status: "ACTIVE",
   name: "Acme",
   website: null,
   description: null,

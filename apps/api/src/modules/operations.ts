@@ -56,11 +56,13 @@ import { AuditService } from "../audit.service";
 import {
   CurrentUser,
   ZodPipe,
+  assertMerchantActive,
   canAccessMerchant,
   pageCursor,
-  requireStellarAddress,
-  requireWalletAddress,
   requireMerchantAccess,
+  requireStellarAddress,
+  requireSubscriberOwnership,
+  requireWalletAddress,
   type AuthUser,
 } from "../common";
 import { ApiRoute } from "../openapi";
@@ -199,6 +201,7 @@ export class EscrowsService {
         const merchant = await this.prisma.merchant.findUnique({ where: { id: input.merchantId } });
         if (!merchant) throw new NotFoundException("merchant not found");
         requireMerchantAccess(user, merchant);
+        assertMerchantActive(merchant, "create escrows");
         const releaseAtError = escrowReleaseAtError(input.releaseAt);
         if (releaseAtError) {
           throw new BadRequestException(releaseAtError);
@@ -487,6 +490,8 @@ function toRefund(row: RefundRow, token: string): RefundRecord {
   };
 }
 
+const REFUNDABLE_PAYMENT_STATUSES = new Set(["SETTLED", "PARTIALLY_REFUNDED"]);
+
 @Injectable()
 export class RefundsService {
   constructor(
@@ -494,6 +499,43 @@ export class RefundsService {
     private readonly soroban: SorobanService,
     private readonly audit: AuditService,
   ) {}
+
+  private async remainingRefundable(
+    db: {
+      refund?: {
+        aggregate?: (args: {
+          where: Record<string, unknown>;
+          _sum: { amount: true };
+        }) => Promise<{ _sum: { amount: bigint | null } }>;
+      };
+    },
+    payment: { id: string; status?: string; net: bigint; refunded: bigint },
+    excludeRefundId?: string,
+  ): Promise<bigint> {
+    const status = payment.status ?? "SETTLED";
+    if (!REFUNDABLE_PAYMENT_STATUSES.has(status)) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "PAYMENT_NOT_REFUNDABLE",
+        message: `payment in status ${status} cannot be refunded`,
+      });
+    }
+    const reserved =
+      typeof db.refund?.aggregate === "function"
+        ? ((
+            await db.refund.aggregate({
+              where: {
+                paymentId: payment.id,
+                status: { in: ["PENDING", "APPROVED"] },
+                ...(excludeRefundId ? { id: { not: excludeRefundId } } : {}),
+              },
+              _sum: { amount: true },
+            })
+          )._sum.amount ?? 0n)
+        : 0n;
+    const remaining = payment.net - payment.refunded - reserved;
+    return remaining > 0n ? remaining : 0n;
+  }
 
   async request(
     user: AuthUser,
@@ -505,45 +547,66 @@ export class RefundsService {
       key: idempotencyKey,
       request: input,
       execute: async () => {
-        const payment = await this.prisma.payment.findUnique({
-          where: { id: input.paymentId },
-          include: { merchant: true },
-        });
-        if (!payment) throw new NotFoundException("payment not found");
-        const isPayer = user.stellarAddress !== null && payment.payerAddress === user.stellarAddress;
-        if (!isPayer) requireMerchantAccess(user, payment.merchant);
-        const remaining = payment.net - payment.refunded;
-        if (BigInt(input.amount) > remaining) {
-          throw new BadRequestException("refund exceeds the merchant's unrefunded net proceeds");
-        }
-        const row = await this.prisma.refund.create({
-          data: {
-            paymentId: payment.id,
-            merchantId: payment.merchantId,
-            payerAddress: payment.payerAddress,
-            amount: BigInt(input.amount),
-            reason: input.reason,
-            status: "PENDING",
-          },
-        });
+        const executeRequest = async (tx: {
+          $queryRaw?: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+          payment: PrismaService["payment"];
+          refund: PrismaService["refund"];
+        }) => {
+          if (typeof tx.$queryRaw === "function") {
+            await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${input.paymentId} FOR UPDATE`;
+          }
+          const payment = await tx.payment.findUnique({
+            where: { id: input.paymentId },
+            include: { merchant: true },
+          });
+          if (!payment) throw new NotFoundException("payment not found");
+          const isPayer =
+            user.stellarAddress !== null && payment.payerAddress === user.stellarAddress;
+          if (!isPayer) requireMerchantAccess(user, payment.merchant);
+          const remaining = await this.remainingRefundable(tx, payment);
+          if (BigInt(input.amount) > remaining) {
+            throw new BadRequestException({
+              statusCode: 400,
+              code: "REFUND_EXCEEDS_REMAINING",
+              message: "refund exceeds the merchant's remaining refundable net proceeds",
+            });
+          }
+          const row = await tx.refund.create({
+            data: {
+              paymentId: payment.id,
+              merchantId: payment.merchantId,
+              payerAddress: payment.payerAddress,
+              amount: BigInt(input.amount),
+              reason: input.reason,
+              status: "PENDING",
+            },
+          });
+          return { row, token: payment.token };
+        };
+
+        const { row, token } =
+          typeof (this.prisma as unknown as { $transaction?: unknown }).$transaction === "function"
+            ? await this.prisma.$transaction((tx) => executeRequest(tx as never))
+            : await executeRequest(this.prisma as never);
+
         await this.audit.record(user, "refund.requested", "Refund", row.id, { amount: input.amount });
         await createNotification(this.prisma, {
           type: "refund.requested",
           title: "Refund requested",
-          body: `A refund of ${row.amount.toString()} was requested for payment ${payment.id}.`,
-          merchantId: payment.merchantId,
+          body: `A refund of ${row.amount.toString()} was requested for payment ${row.paymentId}.`,
+          merchantId: row.merchantId,
           entityType: "Refund",
           entityId: row.id,
           metadata: {
             refundId: row.id,
-            paymentId: payment.id,
-            merchantId: payment.merchantId,
+            paymentId: row.paymentId,
+            merchantId: row.merchantId,
             amount: row.amount.toString(),
             reason: row.reason,
           },
           dedupeKey: `refund.requested:${row.id}`,
         });
-        return toRefund(row, payment.token);
+        return toRefund(row, token);
       },
     });
   }
@@ -611,7 +674,11 @@ export class RefundsService {
     return intent;
   }
 
-  /** Returns the transaction the settlement wallet must sign, and marks intent. */
+  /**
+   * Records approval and returns the on-chain approval intent when linked.
+   * Idempotent for APPROVED refunds whose on-chain execution has not yet
+   * settled; terminal EXECUTED and REJECTED refunds fail with 409.
+   */
   async approve(
     user: AuthUser,
     id: string,
@@ -621,9 +688,32 @@ export class RefundsService {
       include: { merchant: true, payment: true },
     });
     if (!row) throw new NotFoundException("refund not found");
-    if (row.status !== "PENDING") throw new ConflictException("refund is already decided");
+    if (row.status === "EXECUTED") {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "REFUND_ALREADY_EXECUTED",
+        message: "refund has already been executed on chain",
+      });
+    }
+    if (row.status === "REJECTED") {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "REFUND_ALREADY_REJECTED",
+        message: "refund is already rejected",
+      });
+    }
     requireMerchantAccess(user, row.merchant);
     this.assertSettlementApprover(user, row.merchant.settlementAddress);
+
+    const remaining = await this.remainingRefundable(this.prisma, row.payment, row.id);
+    if (row.amount > remaining) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "REFUND_EXCEEDS_REMAINING",
+        message: "refund exceeds the remaining refundable net proceeds",
+      });
+    }
+
     // Refund ids are assigned by the RefundManager contract; the indexer links
     // them back to this record. Without that link there is nothing to sign and
     // no transaction is fabricated.
@@ -636,6 +726,11 @@ export class RefundsService {
     if (row.contractRefundId && !transaction) {
       throw new ConflictException("unable to build the on-chain refund approval");
     }
+
+    if (row.status === "APPROVED") {
+      return { refund: toRefund(row, row.payment.token), transaction };
+    }
+
     const updated = await this.prisma.refund.update({
       where: { id },
       data: { status: "APPROVED", decidedAt: new Date() },
@@ -671,9 +766,16 @@ export class RefundsService {
   ): Promise<{ refund: RefundRecord; transaction: TransactionIntent }> {
     const row = await this.prisma.refund.findUnique({
       where: { id },
-      include: { merchant: true, payment: { select: { token: true } } },
+      include: { merchant: true, payment: true },
     });
     if (!row) throw new NotFoundException("refund not found");
+    if (row.status === "EXECUTED") {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "REFUND_ALREADY_EXECUTED",
+        message: "refund has already been executed on chain",
+      });
+    }
     if (row.status !== "APPROVED") {
       throw new ConflictException("only an approved refund can be signed on chain");
     }
@@ -684,6 +786,14 @@ export class RefundsService {
         statusCode: 409,
         code: "REFUND_NOT_LINKED",
         message: "the on-chain refund id is not indexed yet; retry after the indexer catches up",
+      });
+    }
+    const remaining = await this.remainingRefundable(this.prisma, row.payment, row.id);
+    if (row.amount > remaining) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "REFUND_EXCEEDS_REMAINING",
+        message: "refund exceeds the remaining refundable net proceeds",
       });
     }
     const transaction = await this.soroban.approveRefundIntent(
@@ -713,11 +823,18 @@ export class RefundsService {
       include: { merchant: true, payment: { select: { token: true } } },
     });
     if (!row) throw new NotFoundException("refund not found");
+    if (row.status === "EXECUTED") {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "REFUND_ALREADY_EXECUTED",
+        message: "refund has already been executed on chain",
+      });
+    }
     if (row.status !== "PENDING") throw new ConflictException("refund is already decided");
     requireMerchantAccess(user, row.merchant);
     const updated = await this.prisma.refund.update({
       where: { id },
-      data: { status: "REJECTED", decidedAt: new Date(), reason: `${row.reason} (rejected: ${reason})` },
+      data: { status: "REJECTED", decidedAt: new Date() },
     });
     await this.audit.record(user, "refund.rejected", "Refund", id, { reason });
     await createNotification(this.prisma, {
@@ -738,6 +855,54 @@ export class RefundsService {
     });
     return toRefund(updated, row.payment.token);
   }
+
+  /**
+   * Builds the RefundManager.reject transaction when the refund has an
+   * on-chain id, allowing the settlement wallet to record rejection on chain.
+   */
+  async rejectIntent(
+    user: AuthUser,
+    id: string,
+    reason: string,
+  ): Promise<{ refund: RefundRecord; transaction: TransactionIntent }> {
+    const row = await this.prisma.refund.findUnique({
+      where: { id },
+      include: { merchant: true, payment: { select: { token: true } } },
+    });
+    if (!row) throw new NotFoundException("refund not found");
+    if (row.status === "EXECUTED") {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "REFUND_ALREADY_EXECUTED",
+        message: "refund has already been executed on chain",
+      });
+    }
+    if (row.status === "APPROVED") {
+      throw new ConflictException("approved refund cannot be rejected on chain");
+    }
+    requireMerchantAccess(user, row.merchant);
+    this.assertSettlementApprover(user, row.merchant.settlementAddress);
+    if (!row.contractRefundId) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "REFUND_NOT_LINKED",
+        message: "the on-chain refund id is not indexed yet; retry after the indexer catches up",
+      });
+    }
+    const transaction = await this.soroban.rejectRefundIntent(
+      row.merchant.settlementAddress,
+      row.contractRefundId,
+      reason,
+    );
+    if (!transaction) {
+      throw new ConflictException("unable to build the on-chain refund rejection");
+    }
+    await this.audit.record(user, "refund.reject_intent", "Refund", id, {
+      contractRefundId: row.contractRefundId.toString(),
+      reason,
+    });
+    return { refund: toRefund(row, row.payment.token), transaction };
+  }
 }
 
 @ApiTags("refunds")
@@ -755,7 +920,7 @@ export class RefundsController {
     return this.refunds.request(user, input, idempotencyKey);
   }
 
-  @ApiRoute({"summary":"List refunds","query":[{"name":"merchantId","description":"Merchant filter"},{"name":"status","description":"Refund status filter","schema":{"type":"string","enum":["PENDING","APPROVED","REJECTED"]}},{"name":"limit","description":"Maximum items per page","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"cursor","description":"Opaque cursor"}],"status":200,"response":"RefundPage","errors":[400]})
+  @ApiRoute({"summary":"List refunds","query":[{"name":"merchantId","description":"Merchant filter"},{"name":"status","description":"Refund status filter","schema":{"type":"string","enum":["PENDING","APPROVED","EXECUTED","REJECTED"]}},{"name":"limit","description":"Maximum items per page","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"cursor","description":"Opaque cursor"}],"status":200,"response":"RefundPage","errors":[400]})
   @Get()
   list(
     @CurrentUser() user: AuthUser,
@@ -796,6 +961,16 @@ export class RefundsController {
     @Body(new ZodPipe(RejectRefundSchema)) body: RejectRefundInput,
   ) {
     return this.refunds.reject(user, id, body.reason ?? "no reason given");
+  }
+
+  @ApiRoute({"summary":"Build the refund rejection transaction","description":"Returns the on-chain RefundManager.reject transaction when the refund is linked on chain.","params":[{"name":"id","description":"Resource identifier"}],"body":"RejectRefundInput","status":201,"response":"RefundApprovalResponse","errors":[400,403,404,409,503]})
+  @Post(":id/reject-intent")
+  rejectIntent(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodPipe(RejectRefundSchema)) body: RejectRefundInput,
+  ) {
+    return this.refunds.rejectIntent(user, id, body.reason ?? "no reason given");
   }
 }
 
@@ -851,6 +1026,27 @@ function toSubscription(row: SubscriptionRow): SubscriptionRecord {
   };
 }
 
+/**
+ * Subscription visibility rule: staff see all subscriptions, API keys stay
+ * scoped to their merchant (or owned merchants if unscoped), and plain users
+ * see subscriptions on merchants they own as well as their own subscriber rows.
+ */
+export function subscriptionListScope(user: AuthUser): Prisma.SubscriptionWhereInput {
+  if (isStaff(user)) return {};
+  if (user.viaApiKey) {
+    return user.scopedMerchantId
+      ? { plan: { merchantId: user.scopedMerchantId } }
+      : { plan: { merchant: { ownerUserId: user.id } } };
+  }
+  const scopes: Prisma.SubscriptionWhereInput[] = [
+    { plan: { merchant: { ownerUserId: user.id } } },
+  ];
+  if (user.stellarAddress) {
+    scopes.push({ subscriber: user.stellarAddress });
+  }
+  return { OR: scopes };
+}
+
 @Injectable()
 export class SubscriptionsService {
   constructor(
@@ -872,7 +1068,7 @@ export class SubscriptionsService {
         const merchant = await this.prisma.merchant.findUnique({ where: { id: input.merchantId } });
         if (!merchant) throw new NotFoundException("merchant not found");
         requireMerchantAccess(user, merchant);
-        if (merchant.status !== "ACTIVE") throw new ConflictException("merchant is not active");
+        assertMerchantActive(merchant, "create subscription plans");
         const owner = requireWalletAddress(
           user,
           merchant.ownerAddress,
@@ -944,13 +1140,14 @@ export class SubscriptionsService {
         });
         if (!plan) throw new NotFoundException("plan not found");
         if (!plan.active) throw new ConflictException("plan is not active");
-        if (plan.merchant.status !== "ACTIVE") throw new ConflictException("merchant is not active");
+        assertMerchantActive(plan.merchant, "subscribe to a plan");
         if (!plan.planIdOnChain) {
           throw new ConflictException("plan has no confirmed on-chain id");
         }
-        requireWalletAddress(
+        requireSubscriberOwnership(
           user,
           input.subscriber,
+          plan.merchantId,
           "subscriber must match the authenticated wallet",
         );
         const transaction = await this.soroban.subscribeIntent({
@@ -985,23 +1182,13 @@ export class SubscriptionsService {
     query: { merchantId?: string; subscriber?: string; limit?: number; cursor?: string },
   ): Promise<{ items: SubscriptionRecord[]; nextCursor: string | null }> {
     const limit = clampPageSize(query.limit);
-    const staff = user.role === "ADMIN" || user.role === "OPERATOR";
-    // The merchant filter must never replace the caller's ownership scope;
-    // otherwise any authenticated user could page another merchant's list by
-    // passing its id.
-    const merchantScope = staff
-      ? query.merchantId
-        ? { plan: { merchantId: query.merchantId } }
-        : {}
-      : user.viaApiKey && user.scopedMerchantId
-        ? { plan: { merchantId: user.scopedMerchantId } }
-        : query.merchantId
-          ? { plan: { merchantId: query.merchantId, merchant: { ownerUserId: user.id } } }
-          : { plan: { merchant: { ownerUserId: user.id } } };
     const rows = await this.prisma.subscription.findMany({
       where: {
-        ...(query.subscriber ? { subscriber: query.subscriber } : {}),
-        ...merchantScope,
+        AND: [
+          ...(query.merchantId ? [{ plan: { merchantId: query.merchantId } }] : []),
+          ...(query.subscriber ? [{ subscriber: query.subscriber }] : []),
+          subscriptionListScope(user),
+        ],
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit + 1,
@@ -1017,7 +1204,20 @@ export class SubscriptionsService {
       include: { plan: true },
     });
     if (!row) throw new NotFoundException("subscription not found");
-    requireWalletAddress(user, row.subscriber, "only the subscriber can cancel");
+    requireSubscriberOwnership(
+      user,
+      row.subscriber,
+      row.plan.merchantId,
+      "only the subscriber can cancel",
+    );
+    if (row.status === "CANCELLED") {
+      throw new ConflictException("subscription is already cancelled");
+    }
+    if (row.status === "PENDING") {
+      throw new ConflictException(
+        "pending subscription cannot be cancelled before on-chain confirmation",
+      );
+    }
     if (!row.contractSubId) throw new ConflictException("subscription has no on-chain id");
     const intent = await this.soroban.cancelSubscriptionIntent(row.subscriber, row.contractSubId);
     if (!intent) throw new ConflictException("unable to build cancellation");
@@ -1035,12 +1235,17 @@ export class SubscriptionsService {
       include: { plan: { include: { merchant: true } } },
     });
     if (!row) throw new NotFoundException("subscription not found");
-    requireWalletAddress(user, row.subscriber, "only the subscriber can top up");
+    requireSubscriberOwnership(
+      user,
+      row.subscriber,
+      row.plan.merchantId,
+      "only the subscriber can top up",
+    );
     if (row.status === "CANCELLED") {
       throw new ConflictException("cancelled subscriptions cannot be topped up");
     }
     if (!row.plan.active) throw new ConflictException("plan is not active");
-    if (row.plan.merchant.status !== "ACTIVE") throw new ConflictException("merchant is not active");
+    assertMerchantActive(row.plan.merchant, "top up a subscription");
     if (!row.contractSubId) throw new ConflictException("subscription has no on-chain id");
     const intent = await this.soroban.topUpSubscriptionIntent(
       row.subscriber,

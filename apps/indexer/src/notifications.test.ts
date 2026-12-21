@@ -387,9 +387,7 @@ describe("indexer lifecycle notification drafts", () => {
           }),
         }),
       ]);
-      expect(decided.webhooks.map((draft) => draft.event)).toEqual(
-        projection.type === "refund.approved" ? ["refund.approved"] : [],
-      );
+      expect(decided.webhooks.map((draft) => draft.event)).toEqual([projection.type]);
     }
 
     const raced = collect();

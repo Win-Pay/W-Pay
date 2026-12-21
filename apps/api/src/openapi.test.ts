@@ -49,6 +49,7 @@ const BODY_ROUTES: Record<string, string> = {
   "POST /v1/escrows/{id}/resolve": "EscrowResolveInput",
   "POST /v1/refunds": "RequestRefundInput",
   "POST /v1/refunds/{id}/reject": "RejectRefundInput",
+  "POST /v1/refunds/{id}/reject-intent": "RejectRefundInput",
   "POST /v1/subscriptions/plans": "CreatePlanInput",
   "POST /v1/subscriptions": "SubscribeInput",
   "POST /v1/subscriptions/{id}/top-up": "TopUpSubscriptionInput",

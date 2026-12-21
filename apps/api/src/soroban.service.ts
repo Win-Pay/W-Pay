@@ -387,6 +387,19 @@ export class SorobanService {
     );
   }
 
+  rejectRefundIntent(
+    settlement: string,
+    refundId: bigint,
+    reason: string,
+  ): Promise<TransactionIntent | null> {
+    return this.intent(
+      "refundManager",
+      settlement,
+      calls.rejectRefund(settlement, refundId, reason),
+      "Reject refund",
+    );
+  }
+
   subscribeIntent(input: {
     subscriber: string;
     planId: bigint;

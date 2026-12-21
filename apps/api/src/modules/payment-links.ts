@@ -37,6 +37,7 @@ import {
   CurrentUser,
   Public,
   ZodPipe,
+  assertMerchantActive,
   pageCursor,
   requireMerchantAccess,
   type AuthUser,
@@ -127,6 +128,7 @@ export class PaymentLinksService {
         const merchant = await this.prisma.merchant.findUnique({ where: { id: input.merchantId } });
         if (!merchant) throw new NotFoundException("merchant not found");
         requireMerchantAccess(user, merchant);
+        assertMerchantActive(merchant, "create payment links");
         assertPayableToken(input.token);
         if (input.expiresAt && input.expiresAt.getTime() <= Date.now()) {
           throw new ConflictException("expiresAt must be in the future");
@@ -242,7 +244,9 @@ export class PaymentLinksService {
     expiresAt: Date | null;
     maxUses: number | null;
     uses: number;
+    merchant?: { status: string };
   }): boolean {
+    if (row.merchant && row.merchant.status !== "ACTIVE") return false;
     if (!row.active) return false;
     if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) return false;
     if (row.maxUses !== null && row.uses >= row.maxUses) return false;
@@ -267,6 +271,7 @@ export class PaymentLinksService {
    */
   async redeem(slug: string): Promise<PublicInvoiceRecord> {
     const row = await this.publicRow(slug);
+    assertMerchantActive(row.merchant, "redeem payment links");
     if (!this.redeemable(row)) {
       throw new ConflictException("payment link is no longer accepting payments");
     }

@@ -253,7 +253,7 @@ Default status-to-code mapping when an exception supplies no code:
 | 401 | `UNAUTHORIZED` |
 | 403 | `FORBIDDEN` (or `ORIGIN_FORBIDDEN` from the origin check) |
 | 404 | `NOT_FOUND` |
-| 409 | `CONFLICT` (or endpoint-specific codes such as `REFUND_NOT_LINKED`) |
+| 409 | `CONFLICT` (or endpoint-specific codes such as `MERCHANT_NOT_ACTIVE`, `PAYMENT_NOT_REFUNDABLE`, `REFUND_EXCEEDS_REMAINING`, `REFUND_NOT_LINKED`, `REFUND_ALREADY_EXECUTED`, `REFUND_ALREADY_REJECTED`) |
 | 413 | `PAYLOAD_TOO_LARGE` |
 | 422 | `UNPROCESSABLE_ENTITY` |
 | 429 | `RATE_LIMITED` (or `ACCOUNT_LOCKED` for login throttling) |
@@ -1014,7 +1014,7 @@ curl -s "$API/v1/assets?code=USDC"
 
 - **Auth:** Required (JWT bearer or API key); ownership scope applies even when `merchantId` is supplied.
 - **Query:** `merchantId` (optional), `subscriber` (optional, exact address), `limit` (1–100), `cursor`.
-- **Success:** `200` — `Page<SubscriptionRecord>` newest first. Staff see all; a scoped API key is limited to its `scopedMerchantId`; other users see only subscriptions for plans of merchants they own.
+- **Success:** `200` — `Page<SubscriptionRecord>` newest first. Staff see all; a scoped API key is limited to its `scopedMerchantId`; other users see subscriptions for plans of merchants they own as well as subscriptions where `subscriber` matches their verified `stellarAddress`. Passing `?subscriber=...` narrows within that scope and never leaks another user's subscriptions.
 - **Errors:** `401 UNAUTHORIZED`.
 - **SDK:** [`api.subscriptions.list`](../packages/sdk/src/api.ts).
 
@@ -1039,7 +1039,7 @@ curl -s "$API/v1/assets?code=USDC"
 #### `POST /v1/webhooks`
 
 - **Auth:** Required; caller must have merchant access.
-- **Body:** [`CreateWebhookSchema`](../packages/types/src/index.ts) — `merchantId` (required, min 1), `url` (required, valid URL max 500 chars; must be absolute `http`/`https`, contain no credentials, and must be `https` when `NODE_ENV=production`; hosts `localhost`, `.localhost`, `.local`, `.internal`, `.home.arpa` and loopback/private/link-local/reserved/ multicast IPs or DNS results are rejected), `events` (required, non-empty array of `payment.settled`, `payment.refunded`, `invoice.paid`, `invoice.expired`, `escrow.released`, `escrow.disputed`, `refund.requested`, `refund.approved`, `subscription.charged`, `merchant.status_changed`).
+- **Body:** [`CreateWebhookSchema`](../packages/types/src/index.ts) — `merchantId` (required, min 1), `url` (required, valid URL max 500 chars; must be absolute `http`/`https`, contain no credentials, and must be `https` when `NODE_ENV=production`; hosts `localhost`, `.localhost`, `.local`, `.internal`, `.home.arpa` and loopback/private/link-local/reserved/ multicast IPs or DNS results are rejected), `events` (required, non-empty array of `payment.settled`, `payment.refunded`, `invoice.paid`, `invoice.expired`, `escrow.released`, `escrow.disputed`, `refund.requested`, `refund.approved`, `refund.rejected`, `subscription.charged`, `merchant.status_changed`).
 - **Success:** `201` — `WebhookRecord` with `id`, `merchantId`, `url`, `events`, `active`, `createdAt`, and the signing `secret` (`whsec_<48 hex>`). The secret is returned **only** in this creation response. The database stores an AES-256-GCM ciphertext, IV, authentication tag, and key version; plaintext is never persisted by the API.
 - **Errors:** `400 VALIDATION_FAILED`, `400 BAD_REQUEST` from URL guard (`webhook url must be ...`, `webhook url host is not allowed`, `webhook url resolves to a private or reserved address`, etc.), `403 FORBIDDEN`, `404 NOT_FOUND`.
 - **SDK:** [`api.webhooks.create`](../packages/sdk/src/api.ts).

@@ -33,6 +33,7 @@ import { AuditService } from "../audit.service";
 import {
   CurrentUser,
   ZodPipe,
+  assertMerchantActive,
   merchantScopeWhere,
   pageCursor,
   requireMerchantAccess,
@@ -100,9 +101,7 @@ export class PaymentsService {
         const merchant = await this.prisma.merchant.findUnique({ where: { id: input.merchantId } });
         if (!merchant) throw new NotFoundException("merchant not found");
         requireMerchantAccess(user, merchant);
-        if (merchant.status !== "ACTIVE") {
-          throw new ConflictException("merchant is not active");
-        }
+        assertMerchantActive(merchant, "accept payments");
 
         const amount = BigInt(input.amount);
         const payer = input.payerAddress ?? user.stellarAddress;
@@ -191,9 +190,7 @@ export class PaymentsService {
     if (row.status !== "PENDING") {
       throw new ConflictException("payment is not pending");
     }
-    if (row.merchant.status !== "ACTIVE") {
-      throw new ConflictException("merchant is not active");
-    }
+    assertMerchantActive(row.merchant, "build payment intents");
     if (!row.merchant.registryId) {
       throw new ConflictException("merchant has no on-chain registry id");
     }
