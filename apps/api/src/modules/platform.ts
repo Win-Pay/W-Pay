@@ -299,102 +299,168 @@ export class HealthController {
 /* Analytics                                                           */
 /* ------------------------------------------------------------------ */
 
+/** Default analytics window when neither `from`/`to` nor `days` is given. */
+export const ANALYTICS_DEFAULT_DAYS = 30;
+/** Longest window one analytics request may cover. */
+export const ANALYTICS_MAX_DAYS = 366;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const IsoInstantSchema = z
+  .string()
+  .trim()
+  .refine((v) => /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2}))?$/.test(v) && !Number.isNaN(Date.parse(v)), {
+    message: "must be an ISO 8601 date or date-time",
+  });
+
+export const AnalyticsOverviewQuerySchema = z
+  .object({
+    merchantId: ResourceIdSchema,
+    from: IsoInstantSchema.optional(),
+    to: IsoInstantSchema.optional(),
+    days: z.coerce.number().int().min(1).max(ANALYTICS_MAX_DAYS).optional(),
+  })
+  .strict()
+  .refine((q) => q.days === undefined || (q.from === undefined && q.to === undefined), {
+    message: "use either days or from/to, not both",
+  });
+
+export type AnalyticsOverviewQuery = z.infer<typeof AnalyticsOverviewQuerySchema>;
+
+export interface AnalyticsRange {
+  /** Inclusive start of the window. */
+  from: Date;
+  /** Exclusive end of the window. */
+  to: Date;
+}
+
+/**
+ * Resolves the analytics window. `from` is inclusive and `to` exclusive; a bare
+ * date (YYYY-MM-DD) means midnight UTC. Defaults to the last 30 days ending now.
+ * Inverted, empty or longer-than-366-day windows are rejected with 400.
+ */
+export function resolveAnalyticsRange(
+  query: { from?: string; to?: string; days?: number } = {},
+  now: Date = new Date(),
+): AnalyticsRange {
+  if (query.days !== undefined && (query.from !== undefined || query.to !== undefined)) {
+    throw new BadRequestException("use either days or from/to, not both");
+  }
+  const to = query.to !== undefined ? new Date(query.to) : now;
+  const from =
+    query.from !== undefined
+      ? new Date(query.from)
+      : new Date(to.getTime() - (query.days ?? ANALYTICS_DEFAULT_DAYS) * DAY_MS);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    throw new BadRequestException("from and to must be ISO 8601 dates");
+  }
+  if (from.getTime() >= to.getTime()) {
+    throw new BadRequestException("from must be earlier than to");
+  }
+  if (to.getTime() - from.getTime() > ANALYTICS_MAX_DAYS * DAY_MS) {
+    throw new BadRequestException(`analytics range must not exceed ${ANALYTICS_MAX_DAYS} days`);
+  }
+  return { from, to };
+}
+
+type TokenTotalsRow = {
+  token: string;
+  paymentCount: number;
+  settledCount: number;
+  refundCount: number;
+  grossVolume: string;
+  feesPaid: string;
+  refundedVolume: string;
+};
+type DailyRow = { token: string; date: string; volume: string; count: number };
+
 @Injectable()
 export class AnalyticsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async overview(user: AuthUser, merchantId: string) {
+  /**
+   * Per-token analytics for one merchant over a date range, aggregated in
+   * PostgreSQL over every matching payment (no row cap). Amounts are summed as
+   * NUMERIC and returned as strings, so they keep full precision. A payment is
+   * "settled" when its status is anything but PENDING or FAILED, which includes
+   * REFUNDED and PARTIALLY_REFUNDED; daily buckets are UTC calendar days.
+   */
+  async overview(user: AuthUser, merchantId: string, query: { from?: string; to?: string; days?: number } = {}) {
     const merchant = await this.prisma.merchant.findUnique({ where: { id: merchantId } });
     if (!merchant) throw new NotFoundException("merchant not found");
     requireMerchantAccess(user, merchant);
 
-    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const payments = await this.prisma.payment.findMany({
-      where: { merchantId, createdAt: { gte: since } },
-      select: { token: true, amount: true, fee: true, refunded: true, status: true, createdAt: true },
-      orderBy: { createdAt: "asc" },
-      take: 5_000,
+    const { from, to } = resolveAnalyticsRange(query);
+    const scope = Prisma.sql`"merchantId" = ${merchantId} AND "createdAt" >= ${from} AND "createdAt" < ${to}`;
+    const settled = Prisma.sql`"status" NOT IN ('PENDING', 'FAILED')`;
+
+    const [totals, daily, pendingRefunds] = await Promise.all([
+      this.prisma.$queryRaw<TokenTotalsRow[]>(Prisma.sql`
+        SELECT "token",
+               COUNT(*)::int AS "paymentCount",
+               (COUNT(*) FILTER (WHERE ${settled}))::int AS "settledCount",
+               (COUNT(*) FILTER (WHERE ${settled} AND "refunded" > 0))::int AS "refundCount",
+               COALESCE(SUM("amount"::numeric) FILTER (WHERE ${settled}), 0)::text AS "grossVolume",
+               COALESCE(SUM("fee"::numeric) FILTER (WHERE ${settled}), 0)::text AS "feesPaid",
+               COALESCE(SUM("refunded"::numeric) FILTER (WHERE ${settled}), 0)::text AS "refundedVolume"
+          FROM "Payment"
+         WHERE ${scope}
+         GROUP BY "token"`),
+      this.prisma.$queryRaw<DailyRow[]>(Prisma.sql`
+        SELECT "token",
+               to_char("createdAt", 'YYYY-MM-DD') AS "date",
+               SUM("amount"::numeric)::text AS "volume",
+               COUNT(*)::int AS "count"
+          FROM "Payment"
+         WHERE ${scope} AND ${settled}
+         GROUP BY "token", 2
+         ORDER BY "token", 2`),
+      this.prisma.refund.findMany({
+        where: { merchantId, status: "PENDING" },
+        select: { payment: { select: { token: true } } },
+      }),
+    ]);
+
+    const empty = (token: string): TokenTotalsRow => ({
+      token,
+      paymentCount: 0,
+      settledCount: 0,
+      refundCount: 0,
+      grossVolume: "0",
+      feesPaid: "0",
+      refundedVolume: "0",
     });
-
-    type TokenBucket = {
-      grossVolume: bigint;
-      feesPaid: bigint;
-      refundedVolume: bigint;
-      paymentCount: number;
-      settledCount: number;
-      refundCount: number;
-      byDay: Map<string, { volume: bigint; count: number }>;
-    };
-    const buckets = new Map<string, TokenBucket>();
-    const bucketFor = (token: string): TokenBucket => {
-      let bucket = buckets.get(token);
-      if (!bucket) {
-        bucket = {
-          grossVolume: 0n,
-          feesPaid: 0n,
-          refundedVolume: 0n,
-          paymentCount: 0,
-          settledCount: 0,
-          refundCount: 0,
-          byDay: new Map(),
-        };
-        buckets.set(token, bucket);
-      }
-      return bucket;
-    };
-
-    for (const payment of payments) {
-      const bucket = bucketFor(payment.token);
-      bucket.paymentCount += 1;
-      if (payment.status === "PENDING" || payment.status === "FAILED") continue;
-      bucket.grossVolume += payment.amount;
-      bucket.feesPaid += payment.fee;
-      bucket.refundedVolume += payment.refunded;
-      bucket.settledCount += 1;
-      if (payment.refunded > 0n) bucket.refundCount += 1;
-      const date = payment.createdAt.toISOString().slice(0, 10);
-      const day = bucket.byDay.get(date) ?? { volume: 0n, count: 0 };
-      day.volume += payment.amount;
-      day.count += 1;
-      bucket.byDay.set(date, day);
-    }
-
-    const pendingRefunds = await this.prisma.refund.findMany({
-      where: { merchantId, status: "PENDING" },
-      select: { payment: { select: { token: true } } },
-    });
+    const byToken = new Map<string, TokenTotalsRow>(totals.map((row) => [row.token, row]));
     const pendingByToken = new Map<string, number>();
     for (const refund of pendingRefunds) {
       const token = refund.payment.token;
       pendingByToken.set(token, (pendingByToken.get(token) ?? 0) + 1);
-      bucketFor(token);
+      if (!byToken.has(token)) byToken.set(token, empty(token));
     }
+    const dailyByToken = new Map<string, DailyRow[]>();
+    for (const row of daily) dailyByToken.set(row.token, [...(dailyByToken.get(row.token) ?? []), row]);
 
     return {
       merchantId,
+      range: { from: from.toISOString(), to: to.toISOString() },
       pendingRefunds: pendingRefunds.length,
-      byToken: [...buckets.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([token, bucket]) => ({
-          token,
-          grossVolume: bucket.grossVolume.toString(),
-          feesPaid: bucket.feesPaid.toString(),
-          refundedVolume: bucket.refundedVolume.toString(),
-          paymentCount: bucket.paymentCount,
-          settledCount: bucket.settledCount,
-          refundCount: bucket.refundCount,
-          pendingRefunds: pendingByToken.get(token) ?? 0,
+      byToken: [...byToken.values()]
+        .sort((a, b) => a.token.localeCompare(b.token))
+        .map((row) => ({
+          token: row.token,
+          grossVolume: String(row.grossVolume),
+          feesPaid: String(row.feesPaid),
+          refundedVolume: String(row.refundedVolume),
+          paymentCount: Number(row.paymentCount),
+          settledCount: Number(row.settledCount),
+          refundCount: Number(row.refundCount),
+          pendingRefunds: pendingByToken.get(row.token) ?? 0,
           averagePayment:
-            bucket.settledCount > 0
-              ? (bucket.grossVolume / BigInt(bucket.settledCount)).toString()
+            Number(row.settledCount) > 0
+              ? (BigInt(String(row.grossVolume)) / BigInt(row.settledCount)).toString()
               : "0",
-          daily: [...bucket.byDay.entries()]
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([date, day]) => ({
-              date,
-              volume: day.volume.toString(),
-              count: day.count,
-            })),
+          daily: (dailyByToken.get(row.token) ?? [])
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .map((day) => ({ date: day.date, volume: String(day.volume), count: Number(day.count) })),
         })),
     };
   }
@@ -405,13 +471,14 @@ export class AnalyticsService {
 export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService) {}
 
-  @ApiRoute({"summary":"Get 30-day analytics overview","query":[{"name":"merchantId","required":true,"description":"Merchant identifier"}],"status":200,"response":"AnalyticsOverview","errors":[400,404]})
+  @ApiRoute({"summary":"Get analytics overview for a date range","query":[{"name":"merchantId","required":true,"description":"Merchant identifier"},{"name":"from","description":"Inclusive start (ISO 8601 date or date-time). Defaults to 30 days before to."},{"name":"to","description":"Exclusive end (ISO 8601 date or date-time). Defaults to now."},{"name":"days","description":"Window length in days ending at now (1-366); not combinable with from/to."}],"status":200,"response":"AnalyticsOverview","errors":[400,404]})
   @Get("overview")
   overview(
     @CurrentUser() user: AuthUser,
-    @Query("merchantId", new ZodPipe(ResourceIdSchema)) merchantId: string,
+    @Query(new ZodPipe(AnalyticsOverviewQuerySchema)) query: AnalyticsOverviewQuery,
   ) {
-    return this.analytics.overview(user, merchantId);
+    const { merchantId, ...range } = query;
+    return this.analytics.overview(user, merchantId, range);
   }
 }
 

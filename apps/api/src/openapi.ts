@@ -713,10 +713,17 @@ const ANALYTICS_TOKEN_OVERVIEW = object(
 const ANALYTICS_OVERVIEW = object(
   {
     merchantId: { type: "string" },
+    range: object(
+      {
+        from: { type: "string", format: "date-time", description: "Inclusive start of the window." },
+        to: { type: "string", format: "date-time", description: "Exclusive end of the window." },
+      },
+      ["from", "to"],
+    ),
     pendingRefunds: { type: "integer" },
     byToken: array(ref("AnalyticsTokenOverview")),
   },
-  ["merchantId", "pendingRefunds", "byToken"],
+  ["merchantId", "range", "pendingRefunds", "byToken"],
 );
 
 const TREASURY_TOKEN_OVERVIEW = object(

@@ -1655,6 +1655,62 @@ describe.skipIf(!hasDatabase)("API against PostgreSQL", () => {
       }
     });
 
+    it("aggregates more than 5,000 payments exactly, honouring range boundaries", async () => {
+      // A token of its own so other tests' payments cannot change the sums.
+      const token = StrKey.encodeContract(randomBytes(32));
+      const from = new Date("2026-06-01T00:00:00.000Z");
+      const to = new Date("2026-06-03T00:00:00.000Z");
+      const day1 = new Date("2026-06-01T08:00:00.000Z");
+      const day2 = new Date("2026-06-02T23:59:59.999Z");
+      const rows = [
+        // 5,200 settled payments split over two days.
+        ...Array.from({ length: 5_200 }, (_, i) => ({
+          merchantId, payerAddress: payer, token, amount: 1_000n, fee: 10n, net: 990n,
+          status: "SETTLED" as const, createdAt: i % 2 === 0 ? day1 : day2,
+        })),
+        // Counted in paymentCount only.
+        ...Array.from({ length: 3 }, () => ({
+          merchantId, payerAddress: payer, token, amount: 7_000n, fee: 70n, net: 6_930n,
+          status: "PENDING" as const, createdAt: day1,
+        })),
+        // Settled with a partial refund, on the inclusive start boundary.
+        { merchantId, payerAddress: payer, token, amount: 2_000n, fee: 20n, net: 1_980n, refunded: 500n, status: "PARTIALLY_REFUNDED" as const, createdAt: from },
+        // On the exclusive end boundary and before the start: both excluded.
+        { merchantId, payerAddress: payer, token, amount: 9_000n, fee: 90n, net: 8_910n, status: "SETTLED" as const, createdAt: to },
+        { merchantId, payerAddress: payer, token, amount: 9_000n, fee: 90n, net: 8_910n, status: "SETTLED" as const, createdAt: new Date(from.getTime() - 1) },
+      ];
+      await harness.prisma.payment.createMany({ data: rows });
+      try {
+        const response = await json<{
+          range: { from: string; to: string };
+          byToken: Array<{ token: string; grossVolume: string; feesPaid: string; refundedVolume: string; paymentCount: number; settledCount: number; refundCount: number; averagePayment: string; daily: Array<{ date: string; volume: string; count: number }> }>;
+        }>(harness.baseUrl, `/analytics/overview?merchantId=${merchantId}&from=${from.toISOString()}&to=${to.toISOString()}`, { token: adminToken });
+        expect(response.status).toBe(200);
+        expect(response.body.range).toEqual({ from: from.toISOString(), to: to.toISOString() });
+        const entry = response.body.byToken.find((t) => t.token === token);
+        expect(entry).toMatchObject({
+          grossVolume: String(5_200 * 1_000 + 2_000),
+          feesPaid: String(5_200 * 10 + 20),
+          refundedVolume: "500",
+          paymentCount: 5_204,
+          settledCount: 5_201,
+          refundCount: 1,
+          averagePayment: String(Math.floor((5_200 * 1_000 + 2_000) / 5_201)),
+        });
+        expect(entry?.daily).toEqual([
+          { date: "2026-06-01", volume: String(2_600 * 1_000 + 2_000), count: 2_601 },
+          { date: "2026-06-02", volume: String(2_600 * 1_000), count: 2_600 },
+        ]);
+
+        const inverted = await json(harness.baseUrl, `/analytics/overview?merchantId=${merchantId}&from=${to.toISOString()}&to=${from.toISOString()}`, { token: adminToken });
+        expect(inverted.status).toBe(400);
+        const oversized = await json(harness.baseUrl, `/analytics/overview?merchantId=${merchantId}&days=400`, { token: adminToken });
+        expect(oversized.status).toBe(400);
+      } finally {
+        await harness.prisma.payment.deleteMany({ where: { merchantId, token } });
+      }
+    });
+
     it("restricts analytics to accessible merchants", async () => {
       const response = await json(harness.baseUrl, "/analytics/overview", { token: userToken });
       expect([400, 403]).toContain(response.status);
