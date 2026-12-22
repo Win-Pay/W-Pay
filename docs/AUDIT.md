@@ -196,8 +196,11 @@ on commit `89aa100` (2026-11-22).
 
 ## Verified properties
 
-- Every state-changing contract function checks authorization and pause state in
-  tests; refunds authorize the settlement address.
+- Every state-changing contract function checks authorization in tests, and
+  every entry point listed as pause-guarded in `CONTRACTS.md` rejects with
+  `Error::Paused`: an integration test registers all eight pausable contracts
+  with `EmergencyPause`, calls `pause_all`, and drives each guarded entry point
+  and each documented exemption. Refunds authorize the settlement address.
 - Fee arithmetic uses checked math and returns errors rather than trapping;
   the cap is enforced in two places.
 - API keys are stored hashed; plaintext is returned only at creation.

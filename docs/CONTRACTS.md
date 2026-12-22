@@ -174,6 +174,33 @@ Examples verified in tests: 200 bps of 10,000 → 200 fee / 9,800 net; 250 bps o
 - Pause checks run first; a paused contract returns `Error::Paused`.
 - The emergency-pause contract can pause specific contracts or all of them;
   unpause requires the same authority.
+- Pause coverage is explicit. In the pausable contracts every mutating entry
+  point below calls `pause::require_not_paused` before any auth, state or token
+  effect:
+
+  | Contract | Rejected while paused |
+  | --- | --- |
+  | `payment-router` | `create_payment`, `record_refund` |
+  | `invoice-manager` | `create`, `pay`, `cancel`, `mark_expired` |
+  | `escrow-manager` | `create`, `release`, `refund`, `dispute`, `resolve` |
+  | `subscription-manager` | `create_plan`, `subscribe`, `top_up`, `charge`, `cancel`, `set_plan_active` |
+  | `merchant-registry` | `register`, `approve`, `reactivate`, `close`, `update_settlement`, `set_fee_bps` |
+  | `settlement-manager` | `open_window`, `add_entry`, `close_window`, `fund`, `execute` |
+  | `treasury-vault` | `withdraw`, `schedule_withdrawal`, `execute_withdrawal` |
+  | `refund-manager` | `request`, `approve`, `reject` |
+
+  Intentionally allowed while paused, because they only contain an incident:
+  `merchant-registry.suspend`, `settlement-manager.cancel` and
+  `treasury-vault.cancel_withdrawal`. `treasury-vault.deposit` also stays open:
+  it only moves funds into the vault, so it adds no exposure. Admin and recovery entry points (role
+  changes, `transfer_admin`, pause setters, wiring setters, `upgrade`) also stay
+  available so operators can rotate keys and ship a fix during a pause.
+
+  Contracts with no pause surface, by design: `emergency-pause` (it is the
+  switch), `role-manager`, `upgrade-manager`, `governance` and
+  `configuration-manager` (administrative, needed for recovery), `fee-manager`
+  and `price-oracle` (read by value-moving contracts, which are themselves
+  paused) and `impact-nft` (no funds).
 - Every contract exposes the same admin/role surface, backed by the shared
   `wpay-common` `access` module:
 

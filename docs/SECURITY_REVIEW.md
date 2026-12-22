@@ -31,7 +31,7 @@ Scope: commit `1de479f` plus the working-tree changes in
 
 | Capability | Required authority | Reversible / bounded | Notes |
 | --- | --- | --- | --- |
-| Pause / unpause | Pauser role | Yes | Narrow emergency power; separate from admin |
+| Pause / unpause | Pauser role | Yes | Narrow emergency power; separate from admin. Covers every value-moving and lifecycle entry point of the eight pausable contracts; containment and recovery actions stay available (see `CONTRACTS.md`) |
 | Fee configuration | Admin or fee role | Bounded by on-chain cap | Fee changes cannot exceed the cap |
 | Merchant registration / status | Admin or operator per contract | Yes | No access to merchant funds |
 | Refund approval | Settlement operator | Per refund, amount-bounded | Refund must reference a settled payment |

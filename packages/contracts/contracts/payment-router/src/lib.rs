@@ -168,6 +168,7 @@ impl PaymentRouter {
         payment_id: u64,
         amount: i128,
     ) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         caller.require_auth();
         access::require_role(&env, Role::Operator, &caller)?;
         validation::require_positive(amount)?;

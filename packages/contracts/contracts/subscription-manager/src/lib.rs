@@ -303,6 +303,7 @@ impl SubscriptionManager {
     /// Returns the amount charged (`0` when the subscription had insufficient
     /// prepaid balance and was persisted as `Lapsed` without moving funds).
     pub fn charge(env: Env, subscription_id: u64) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         let mut subscription = Self::get_subscription(env.clone(), subscription_id)?;
         if subscription.status != SubscriptionStatus::Active {
             return Err(Error::InvalidState);
@@ -340,6 +341,7 @@ impl SubscriptionManager {
 
     /// Cancels and refunds the unspent prepayment to the subscriber.
     pub fn cancel(env: Env, subscriber: Address, subscription_id: u64) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         subscriber.require_auth();
         let mut subscription = Self::get_subscription(env.clone(), subscription_id)?;
         if subscription.subscriber != subscriber {
@@ -379,6 +381,7 @@ impl SubscriptionManager {
         plan_id: u64,
         active: bool,
     ) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         owner.require_auth();
         let mut plan = Self::get_plan(env.clone(), plan_id)?;
         if plan.owner != owner {

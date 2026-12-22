@@ -89,6 +89,7 @@ impl SettlementManager {
         period_start: u64,
         period_end: u64,
     ) -> Result<u64, Error> {
+        pause::require_not_paused(&env)?;
         operator.require_auth();
         access::require_role(&env, Role::Operator, &operator)?;
         if period_start >= period_end {
@@ -132,6 +133,7 @@ impl SettlementManager {
         payee: Address,
         amount: i128,
     ) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         operator.require_auth();
         access::require_role(&env, Role::Operator, &operator)?;
         validation::require_positive(amount)?;
@@ -162,6 +164,7 @@ impl SettlementManager {
     }
 
     pub fn close_window(env: Env, operator: Address, window_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         operator.require_auth();
         access::require_role(&env, Role::Operator, &operator)?;
         let mut window = Self::get_window(env.clone(), window_id)?;
@@ -184,6 +187,7 @@ impl SettlementManager {
 
     /// Adds `amount` of `token` to the contract's settlement pool.
     pub fn fund(env: Env, from: Address, token: Address, amount: i128) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         from.require_auth();
         validation::require_positive(amount)?;
         tokens::transfer(&env, &token, &from, &env.current_contract_address(), amount);

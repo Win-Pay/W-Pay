@@ -189,6 +189,7 @@ impl InvoiceManager {
 
     /// Merchant-owner cancellation. Only an open invoice can be cancelled.
     pub fn cancel(env: Env, owner: Address, invoice_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         owner.require_auth();
         let mut invoice = Self::get(env.clone(), invoice_id)?;
         if invoice.merchant != owner {
@@ -217,6 +218,7 @@ impl InvoiceManager {
     /// Marks an overdue invoice expired. Callable by anyone: the transition only
     /// depends on ledger time, so there is nothing to authorize.
     pub fn mark_expired(env: Env, invoice_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         let mut invoice = Self::get(env.clone(), invoice_id)?;
         if invoice.status != InvoiceStatus::Open {
             return Err(Error::InvalidState);

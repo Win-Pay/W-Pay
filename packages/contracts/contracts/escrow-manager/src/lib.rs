@@ -141,6 +141,7 @@ impl EscrowManager {
     /// Allowed for the payer or arbiter at any time, and for the payee once
     /// `release_at` has passed.
     pub fn release(env: Env, caller: Address, escrow_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         caller.require_auth();
         let mut escrow = Self::get(env.clone(), escrow_id)?;
         if escrow.status != EscrowStatus::Funded {
@@ -162,6 +163,7 @@ impl EscrowManager {
     /// Returns the funds to the payer. The payer may do this before
     /// `release_at`; afterwards only the arbiter may.
     pub fn refund(env: Env, caller: Address, escrow_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         caller.require_auth();
         let mut escrow = Self::get(env.clone(), escrow_id)?;
         if escrow.status != EscrowStatus::Funded {
@@ -182,6 +184,7 @@ impl EscrowManager {
     /// Flags a funded escrow as disputed. Either party may dispute; the funds
     /// stay locked until the arbiter resolves.
     pub fn dispute(env: Env, caller: Address, escrow_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         caller.require_auth();
         let mut escrow = Self::get(env.clone(), escrow_id)?;
         if escrow.status != EscrowStatus::Funded {
@@ -206,6 +209,7 @@ impl EscrowManager {
         escrow_id: u64,
         release_to_payee: bool,
     ) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         arbiter.require_auth();
         let mut escrow = Self::get(env.clone(), escrow_id)?;
         if escrow.status != EscrowStatus::Disputed {

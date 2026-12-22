@@ -31,7 +31,7 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, String};
 use wpay_common::{
-    access, tokens, validation, Error, Merchant, Payment, RegistryClient, Role, RouterClient,
+    access, pause, tokens, validation, Error, Merchant, Payment, RegistryClient, Role, RouterClient,
 };
 
 pub const MAX_REASON_LEN: u32 = 128;
@@ -95,6 +95,7 @@ impl RefundManager {
         amount: i128,
         reason: String,
     ) -> Result<u64, Error> {
+        pause::require_not_paused(&env)?;
         payer.require_auth();
         validation::require_positive(amount)?;
         if reason.len() > MAX_REASON_LEN {
@@ -145,6 +146,7 @@ impl RefundManager {
     /// Merchant approval: pays the payer and records the refund on the router.
     /// `settlement` must be the merchant's current settlement address.
     pub fn approve(env: Env, settlement: Address, refund_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         settlement.require_auth();
         let mut refund = Self::get(env.clone(), refund_id)?;
         if refund.status != RefundStatus::Pending {
@@ -198,6 +200,7 @@ impl RefundManager {
         refund_id: u64,
         reason: String,
     ) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         settlement.require_auth();
         if reason.len() > MAX_REASON_LEN {
             return Err(Error::InvalidInput);
@@ -309,6 +312,18 @@ impl RefundManager {
 
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
+    }
+
+    pub fn set_pause_authority(env: Env, caller: Address, authority: Address) -> Result<(), Error> {
+        pause::set_authority(&env, &caller, &authority)
+    }
+
+    pub fn set_paused(env: Env, caller: Address, paused: bool) -> Result<(), Error> {
+        pause::set_paused(&env, &caller, paused)
+    }
+
+    pub fn is_paused(env: Env) -> bool {
+        pause::is_paused(&env)
     }
 }
 

@@ -109,6 +109,7 @@ impl MerchantRegistry {
 
     /// Pending -> Active. Operator only.
     pub fn approve(env: Env, caller: Address, id: u64) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         caller.require_auth();
         access::require_role(&env, Role::Operator, &caller)?;
         let mut merchant = Self::get(env.clone(), id)?;
@@ -158,6 +159,7 @@ impl MerchantRegistry {
 
     /// Suspended -> Active. Operator only.
     pub fn reactivate(env: Env, caller: Address, id: u64) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         caller.require_auth();
         access::require_role(&env, Role::Operator, &caller)?;
         let mut merchant = Self::get(env.clone(), id)?;
@@ -184,6 +186,7 @@ impl MerchantRegistry {
 
     /// Terminal offboarding by the owner.
     pub fn close(env: Env, owner: Address, id: u64) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         let mut merchant = Self::get(env.clone(), id)?;
         if merchant.owner != owner {
             return Err(Error::Unauthorized);
@@ -218,6 +221,7 @@ impl MerchantRegistry {
         id: u64,
         settlement: Address,
     ) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         let mut merchant = Self::get(env.clone(), id)?;
         if merchant.owner != owner {
             return Err(Error::Unauthorized);
@@ -237,6 +241,7 @@ impl MerchantRegistry {
 
     /// Updates legacy registry metadata only; this does not change FeeManager rates.
     pub fn set_fee_bps(env: Env, caller: Address, id: u64, fee_bps: u32) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         caller.require_auth();
         access::require_role(&env, Role::Admin, &caller)?;
         validation::require_bps(fee_bps, MAX_FEE_BPS)?;
