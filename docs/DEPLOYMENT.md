@@ -147,6 +147,14 @@ before trusting the id.
 
 Do **not** publish ids until you have verified them on a block explorer.
 
+**Storage TTL.** The contracts extend their own storage on use (see
+[CONTRACTS.md](CONTRACTS.md#storage-ttl)), but contracts deployed before that
+change must be upgraded through `upgrade-manager` or redeployed to get it;
+after the new wasm is live, verify the hashes with
+`scripts/verify-testnet-deployments.cjs`. Schedule a keep-alive job that calls
+`extend_ttl` on every contract and `extend_merchant_ttl` for active merchants
+at least weekly, and alert if any call fails with an archived entry.
+
 ## 2. Database
 
 ```bash

@@ -57,7 +57,7 @@ remediation is verified.
 | S-01 | Production admin and settlement authority is a single hot key | Critical | OPEN — blocked | `docs/KEY_MANAGEMENT.md` design; ceremony not executed. Remove admin seed from API; use 2-of-3 multisig and a dedicated operator signer |
 | S-02 | Deployed contracts are not proved equal to current source for 3 contracts | Critical | OPEN — blocked | On-chain hashes match records, not a rebuild. Rebuild with Rust and verify `--wasm-dir` |
 | S-03 | No independent audit | Critical | OPEN — external | Internal review only; commission auditor before Mainnet |
-| S-04 | Soroban persistent storage TTL is not extended | High | OPEN | Registries/roles could expire. Add `extend_ttl` with budget tests, then redeploy |
+| S-04 | Soroban persistent storage TTL is not extended | High | FIXED IN CODE — redeploy pending | Shared `ttl` policy: writes and payment-path reads extend records, privileged and guarded calls extend the instance, and every contract has a permissionless `extend_ttl`. Ledger-advance tests cover it. Deployed contracts need an upgrade or redeploy |
 | S-05 | No production backup/restore evidence | High | OPEN — blocked | Local encrypted drill passes; production secrets absent |
 | S-06 | Resident workers/alerting are absent, so failures can be silent | High | OPEN | Indexer/webhook cron catch-up only; deploy workers and Alertmanager target |
 | S-07 | Real-wallet E2E is manual, not CI | High | OPEN | One recorded Freighter run; add a controlled runner or a required manual gate |

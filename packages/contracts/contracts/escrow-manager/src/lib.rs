@@ -29,7 +29,7 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env};
 use wpay_common::{
-    access, pause, tokens, upgrade, validation, Error, Role, MAX_ESCROW_RELEASE_HORIZON_SECS,
+    access, pause, tokens, ttl, upgrade, validation, Error, Role, MAX_ESCROW_RELEASE_HORIZON_SECS,
 };
 
 #[contracttype]
@@ -117,6 +117,7 @@ impl EscrowManager {
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(id), &escrow);
+        ttl::extend_persistent(&env, &DataKey::Escrow(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         let count: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         env.storage().instance().set(&DataKey::Count, &(count + 1));
@@ -127,7 +128,8 @@ impl EscrowManager {
             .unwrap_or(0);
         env.storage()
             .persistent()
-            .set(&DataKey::Locked(token), &(locked + amount));
+            .set(&DataKey::Locked(token.clone()), &(locked + amount));
+        ttl::extend_persistent(&env, &DataKey::Locked(token));
 
         env.events().publish(
             (symbol_short!("escrow"), id),
@@ -197,6 +199,7 @@ impl EscrowManager {
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &escrow);
+        ttl::extend_persistent(&env, &DataKey::Escrow(escrow_id));
         env.events()
             .publish((symbol_short!("dispute"), escrow_id), caller);
         Ok(())
@@ -311,6 +314,12 @@ impl EscrowManager {
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
     }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
+    }
 }
 
 impl EscrowManager {
@@ -320,6 +329,7 @@ impl EscrowManager {
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(escrow.id), escrow);
+        ttl::extend_persistent(env, &DataKey::Escrow(escrow.id));
         let locked: i128 = env
             .storage()
             .persistent()
@@ -329,6 +339,7 @@ impl EscrowManager {
             &DataKey::Locked(escrow.token.clone()),
             &locked.saturating_sub(escrow.amount),
         );
+        ttl::extend_persistent(env, &DataKey::Locked(escrow.token.clone()));
         let recipient = match escrow.status {
             EscrowStatus::Released => escrow.payee.clone(),
             EscrowStatus::Refunded => escrow.payer.clone(),

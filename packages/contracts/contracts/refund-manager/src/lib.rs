@@ -31,7 +31,8 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, String};
 use wpay_common::{
-    access, pause, tokens, validation, Error, Merchant, Payment, RegistryClient, Role, RouterClient,
+    access, pause, tokens, ttl, validation, Error, Merchant, Payment, RegistryClient, Role,
+    RouterClient,
 };
 
 pub const MAX_REASON_LEN: u32 = 128;
@@ -126,6 +127,7 @@ impl RefundManager {
         env.storage()
             .persistent()
             .set(&DataKey::Refund(id), &refund);
+        ttl::extend_persistent(&env, &DataKey::Refund(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         let count: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         env.storage().instance().set(&DataKey::Count, &(count + 1));
@@ -184,6 +186,7 @@ impl RefundManager {
         env.storage()
             .persistent()
             .set(&DataKey::Refund(refund_id), &refund);
+        ttl::extend_persistent(&env, &DataKey::Refund(refund_id));
         Self::decrement_pending(&env);
 
         env.events().publish(
@@ -219,6 +222,7 @@ impl RefundManager {
         env.storage()
             .persistent()
             .set(&DataKey::Refund(refund_id), &refund);
+        ttl::extend_persistent(&env, &DataKey::Refund(refund_id));
         Self::decrement_pending(&env);
         env.events()
             .publish((symbol_short!("reject"), refund_id), settlement);
@@ -324,6 +328,12 @@ impl RefundManager {
 
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

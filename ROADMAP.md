@@ -35,7 +35,7 @@ Status legend: done / partial / not started. Nothing here is a promise of a date
 - [ ] Code-splitting for the mobile bundle
 - [x] Hosted API and Postgres (Vercel/Neon) with webhook and indexer catch-up via the Vercel cron plus a 15-minute GitHub Actions job
 - [ ] Real-time worker host attached to the hosted database (Compose or Kubernetes), plus dashboards
-- [ ] Contract storage TTL extension with resource-budget tests, then redeploy
+- [ ] Contract storage TTL extension: implemented and tested in code (shared `ttl` policy, keep-alive entry points); resource-budget benchmarks and the redeploy remain
 - [ ] Albedo/xBull wallet adapters with real-wallet evidence
 - [ ] Incident drill with recorded timings (backup restore is automated)
 

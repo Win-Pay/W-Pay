@@ -216,6 +216,7 @@ pub mod access {
             .instance()
             .set(&Key::Role(Role::Admin, admin.clone()), &true);
         env.storage().instance().set(&Key::Admin, admin);
+        super::ttl::extend_instance(env);
         Ok(())
     }
 
@@ -321,6 +322,7 @@ pub mod access {
         if !has_role(env, role, account) {
             return Err(Error::Unauthorized);
         }
+        super::ttl::extend_instance(env);
         Ok(())
     }
 
@@ -382,7 +384,52 @@ pub mod pause {
         if is_paused(env) {
             return Err(Error::Paused);
         }
+        super::ttl::extend_instance(env);
         Ok(())
+    }
+}
+
+/// Storage TTL policy shared by every contract.
+///
+/// Soroban archives instance and persistent entries whose TTL runs out. W-Pay
+/// keeps them live in three ways:
+///
+/// * every write of a persistent record extends that record;
+/// * every privileged or pause-guarded call extends the contract instance
+///   (which holds roles, pause state, configuration and the contract code
+///   reference), so an active contract never expires;
+/// * every contract exposes a permissionless `extend_ttl` entry point, and the
+///   registries that other contracts read on the payment path extend the record
+///   they return, so idle state can be kept alive by anyone paying the rent.
+///
+/// An entry is topped up to [`EXTEND_TO`] once its remaining TTL falls below
+/// [`THRESHOLD`], so a busy contract pays for at most one extension per day.
+pub mod ttl {
+    use soroban_sdk::{Env, IntoVal, Val};
+
+    /// Ledgers per day at the ~5 second target close time.
+    pub const DAY_IN_LEDGERS: u32 = 17_280;
+    /// Remaining TTL after an extension: 30 days, well under the network's
+    /// maximum entry TTL.
+    pub const EXTEND_TO: u32 = 30 * DAY_IN_LEDGERS;
+    /// Extend only when fewer than 29 days remain.
+    pub const THRESHOLD: u32 = EXTEND_TO - DAY_IN_LEDGERS;
+
+    /// Extends the contract instance and its code.
+    pub fn extend_instance(env: &Env) {
+        env.storage().instance().extend_ttl(THRESHOLD, EXTEND_TO);
+    }
+
+    /// Extends a persistent entry if it exists; missing keys are ignored so
+    /// callers can extend unconditionally after a read or write.
+    pub fn extend_persistent<K>(env: &Env, key: &K)
+    where
+        K: IntoVal<Env, Val>,
+    {
+        let storage = env.storage().persistent();
+        if storage.has(key) {
+            storage.extend_ttl(key, THRESHOLD, EXTEND_TO);
+        }
     }
 }
 
@@ -768,5 +815,62 @@ mod tests {
         assert_eq!(validation::require_positive(-5), Err(Error::InvalidInput));
         assert!(validation::require_positive(1).is_ok());
         assert!(validation::require_bps(1_001, 1_000).is_err());
+    }
+
+    #[test]
+    fn ttl_extends_written_entries_and_skips_missing_ones() {
+        use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+        use soroban_sdk::testutils::Ledger as _;
+        let env = Env::default();
+        let id = harness(&env);
+        env.as_contract(&id, || {
+            let key = Key::Paused;
+            env.storage().persistent().set(&key, &true);
+            ttl::extend_persistent(&env, &key);
+            assert_eq!(env.storage().persistent().get_ttl(&key), ttl::EXTEND_TO);
+            ttl::extend_instance(&env);
+            assert_eq!(env.storage().instance().get_ttl(), ttl::EXTEND_TO);
+            // A missing key is ignored instead of trapping.
+            ttl::extend_persistent(&env, &Key::Initialized);
+            assert!(!env.storage().persistent().has(&Key::Initialized));
+        });
+        // Within the threshold nothing is rewritten; past it the entry is
+        // topped up again.
+        env.ledger().with_mut(|l| l.sequence_number += 100);
+        env.as_contract(&id, || {
+            ttl::extend_persistent(&env, &Key::Paused);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&Key::Paused),
+                ttl::EXTEND_TO - 100
+            );
+        });
+        env.ledger()
+            .with_mut(|l| l.sequence_number += ttl::DAY_IN_LEDGERS);
+        env.as_contract(&id, || {
+            ttl::extend_persistent(&env, &Key::Paused);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&Key::Paused),
+                ttl::EXTEND_TO
+            );
+        });
+    }
+
+    #[test]
+    fn privileged_calls_keep_the_instance_alive() {
+        use soroban_sdk::testutils::storage::Instance as _;
+        use soroban_sdk::testutils::Ledger as _;
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = harness(&env);
+        let admin = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let client = HarnessClient::new(&env, &id);
+        client.init(&admin);
+        env.ledger()
+            .with_mut(|l| l.sequence_number += 10 * ttl::DAY_IN_LEDGERS);
+        client.grant(&admin, &operator);
+        env.as_contract(&id, || {
+            assert_eq!(env.storage().instance().get_ttl(), ttl::EXTEND_TO);
+        });
     }
 }

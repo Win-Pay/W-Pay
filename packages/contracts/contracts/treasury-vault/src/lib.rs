@@ -30,7 +30,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env};
-use wpay_common::{access, pause, tokens, validation, Error, Role};
+use wpay_common::{access, pause, tokens, ttl, validation, Error, Role};
 
 /// Delay applied to withdrawals above the token threshold and to threshold
 /// increases (24 hours).
@@ -154,6 +154,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Withdrawal(id), &withdrawal);
+        ttl::extend_persistent(&env, &DataKey::Withdrawal(id));
         env.storage()
             .instance()
             .set(&DataKey::NextWithdrawalId, &(id + 1));
@@ -187,6 +188,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Withdrawal(withdrawal_id), &withdrawal);
+        ttl::extend_persistent(&env, &DataKey::Withdrawal(withdrawal_id));
         env.events().publish(
             (symbol_short!("executed"), withdrawal_id),
             (withdrawal.to, withdrawal.amount),
@@ -205,6 +207,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Withdrawal(withdrawal_id), &withdrawal);
+        ttl::extend_persistent(&env, &DataKey::Withdrawal(withdrawal_id));
         env.events()
             .publish((symbol_short!("cancelwd"), withdrawal_id), caller);
         Ok(())
@@ -397,6 +400,12 @@ impl TreasuryVault {
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
     }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
+    }
 }
 
 impl TreasuryVault {
@@ -410,6 +419,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Balance(token.clone()), &balance);
+        ttl::extend_persistent(env, &DataKey::Balance(token.clone()));
         Ok(balance)
     }
 
@@ -425,6 +435,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Balance(token.clone()), &(balance - amount));
+        ttl::extend_persistent(env, &DataKey::Balance(token.clone()));
         Ok(())
     }
 }

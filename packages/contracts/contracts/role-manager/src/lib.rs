@@ -20,7 +20,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, Vec};
-use wpay_common::{access, Error, Role};
+use wpay_common::{access, ttl, Error, Role};
 
 /// Upper bound on holders tracked per role. Keeps enumeration affordable.
 pub const MAX_HOLDERS_PER_ROLE: u32 = 100;
@@ -45,9 +45,11 @@ impl RoleManager {
         env.storage()
             .persistent()
             .set(&DataKey::Holders(Role::Admin), &holders);
+        ttl::extend_persistent(&env, &DataKey::Holders(Role::Admin));
         env.storage()
             .persistent()
             .set(&DataKey::RoleCount(Role::Admin), &1u32);
+        ttl::extend_persistent(&env, &DataKey::RoleCount(Role::Admin));
         env.events().publish((symbol_short!("init"),), admin);
         Ok(())
     }
@@ -89,9 +91,11 @@ impl RoleManager {
             }
             holders.push_back(account.clone());
             env.storage().persistent().set(&key, &holders);
+            ttl::extend_persistent(&env, &key);
             let count_key = DataKey::RoleCount(role);
             let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
             env.storage().persistent().set(&count_key, &(count + 1));
+            ttl::extend_persistent(&env, &count_key);
         }
 
         // `access::grant` publishes the ("grant", role) event.
@@ -120,9 +124,11 @@ impl RoleManager {
             }
         }
         env.storage().persistent().set(&key, &kept);
+        ttl::extend_persistent(&env, &key);
         env.storage()
             .persistent()
             .set(&DataKey::RoleCount(role), &kept.len());
+        ttl::extend_persistent(&env, &DataKey::RoleCount(role));
 
         // `access::revoke` publishes the ("revoke", role) event.
         Ok(())
@@ -150,9 +156,11 @@ impl RoleManager {
             kept.push_back(new_admin.clone());
         }
         env.storage().persistent().set(&key, &kept);
+        ttl::extend_persistent(&env, &key);
         env.storage()
             .persistent()
             .set(&DataKey::RoleCount(Role::Admin), &kept.len());
+        ttl::extend_persistent(&env, &DataKey::RoleCount(Role::Admin));
         Ok(())
     }
 
@@ -182,6 +190,12 @@ impl RoleManager {
             .persistent()
             .get(&DataKey::RoleCount(role))
             .unwrap_or(0)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

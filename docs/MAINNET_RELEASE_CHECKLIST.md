@@ -33,7 +33,7 @@ release. Items marked **OWNER** cannot be completed by the repository alone.
 - [ ] `verify-testnet-deployments.cjs --wasm-dir` passes for every contract
 - [ ] Mainnet deployment record created; old records preserved
 - [ ] Contract source hashes recorded and reproducible
-- [ ] Storage TTL extension implemented and tested — **OPEN (G-07)**
+- [ ] Storage TTL extension implemented and tested — **implemented in code (G-07)**; redeploy and keep-alive job still required
 - [ ] Every upgradeable contract linked to `UpgradeManager`; `propose`/`cancel`/`execute`/`apply` and wrong-target/stale-hash rejection rehearsed on Testnet with `scripts/upgrade-contracts.cjs`
 - [ ] Emergency pause verified by an authorized non-admin signer
 - [ ] Escrow release/refund/dispute paths verified on Testnet, including the `release_at` boundary (payee release allowed, payer refund disallowed) and the 365-day creation horizon

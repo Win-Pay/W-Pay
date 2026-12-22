@@ -21,7 +21,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, Symbol};
-use wpay_common::{access, Error, Role};
+use wpay_common::{access, ttl, Error, Role};
 
 pub const MAX_DECIMALS: u32 = 18;
 
@@ -86,6 +86,7 @@ impl PriceOracle {
         env.storage()
             .persistent()
             .set(&DataKey::Price(asset.clone()), &quote);
+        ttl::extend_persistent(&env, &DataKey::Price(asset.clone()));
         env.events()
             .publish((symbol_short!("price"), asset), (price, decimals));
         Ok(())
@@ -201,6 +202,12 @@ impl PriceOracle {
 
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

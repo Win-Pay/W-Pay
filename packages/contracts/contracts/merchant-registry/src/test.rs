@@ -299,3 +299,50 @@ fn fee_cap_and_name_length_boundaries_are_inclusive() {
         Err(Ok(Error::InvalidInput))
     );
 }
+
+fn advance_days(env: &Env, days: u32) {
+    use soroban_sdk::testutils::Ledger as _;
+    env.ledger()
+        .with_mut(|l| l.sequence_number += days * wpay_common::ttl::DAY_IN_LEDGERS);
+}
+
+#[test]
+fn merchant_records_survive_idle_periods_through_reads_and_keep_alive() {
+    use soroban_sdk::testutils::storage::Persistent as _;
+    let (env, client, admin) = setup();
+    let owner = Address::generate(&env);
+    let id = client.register(&owner, &Address::generate(&env), &name(&env), &100);
+    client.grant_role(&admin, &Role::Operator, &admin);
+    client.approve(&admin, &id);
+    let ttl_of = |key: &DataKey| {
+        env.as_contract(&client.address, || env.storage().persistent().get_ttl(key))
+    };
+    assert_eq!(ttl_of(&DataKey::Merchant(id)), wpay_common::ttl::EXTEND_TO);
+
+    // Payment-path reads extend the record they return.
+    advance_days(&env, 20);
+    assert!(client.is_active(&id));
+    assert_eq!(ttl_of(&DataKey::Merchant(id)), wpay_common::ttl::EXTEND_TO);
+    client.extend_merchant_ttl(&id);
+
+    // Anyone can keep an idle merchant and its owner index alive.
+    advance_days(&env, 20);
+    assert_eq!(
+        ttl_of(&DataKey::Owner(owner.clone())),
+        10 * wpay_common::ttl::DAY_IN_LEDGERS
+    );
+    client.extend_merchant_ttl(&id);
+    assert_eq!(
+        ttl_of(&DataKey::Owner(owner.clone())),
+        wpay_common::ttl::EXTEND_TO
+    );
+    client.extend_ttl();
+
+    // 60 days after registration, well past one TTL window, the merchant is
+    // still readable and can still be operated on.
+    advance_days(&env, 20);
+    assert_eq!(client.merchant_of(&owner), Some(id));
+    assert!(client.is_active(&id));
+    client.suspend(&admin, &id);
+    assert!(!client.is_active(&id));
+}

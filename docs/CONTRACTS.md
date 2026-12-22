@@ -225,6 +225,27 @@ Examples verified in tests: 200 bps of 10,000 → 200 fee / 9,800 net; 250 bps o
   | revoke | `("revoke", role)` | `(caller, account)` |
   | admin transfer | `("xfer",)` | `(old_admin, new_admin)` |
 
+## Storage TTL
+
+Soroban archives instance and persistent entries whose TTL runs out. The
+shared `wpay-common` `ttl` module sets one policy for every contract:
+entries are topped up to 30 days (`EXTEND_TO`, 518,400 ledgers) once fewer
+than 29 days remain (`THRESHOLD`), so a busy contract pays for at most one
+extension per entry per day.
+
+| Storage | Holds | Kept alive by |
+| --- | --- | --- |
+| Instance | roles, primary admin, pause authority and flag, upgrade manager, configuration, counters, the contract code reference | every privileged call (`access::require_role`), every pause-guarded call, `init_admin`, and the permissionless `extend_ttl()` that every contract exposes |
+| Persistent | merchants and owner index, merchant fees, payments, invoices, escrows, plans and subscriptions, settlement windows and entries, treasury withdrawals, refunds, proposals, NFTs | every write of the record; `merchant-registry.get`/`is_active` and `fee-manager.fee_bps_for`, which the payment path calls, extend the record they read; `merchant-registry.extend_merchant_ttl(id)` refreshes a merchant and its owner index |
+
+Anyone can call the keep-alive entry points; they only pay rent and change no
+state. Operators should run `extend_ttl` on every contract, and
+`extend_merchant_ttl` for active merchants, from the maintenance job at least
+weekly. Records nobody touches for 30 days (for example a closed invoice) are
+allowed to archive. If a live entry is archived anyway, restore it with a
+`RestoreFootprint` operation (`stellar contract restore --id <id> --key ...`),
+then call the keep-alive entry point.
+
 ## Events
 
 Events are emitted after state changes and are the indexer's only input. Topics
@@ -394,3 +415,5 @@ automatically.
   automatically, and Testnet delay values are not a substitute for multisig key
   custody. See [KEY_MANAGEMENT.md](KEY_MANAGEMENT.md).
 - No formal verification and no external audit.
+- TTL extension ships in the contract code; contracts already deployed keep
+  the old code until they are upgraded or redeployed.

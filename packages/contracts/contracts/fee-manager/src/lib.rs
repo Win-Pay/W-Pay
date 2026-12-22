@@ -16,7 +16,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env};
-use wpay_common::{access, validation, Error, FeeSplit, Role};
+use wpay_common::{access, ttl, validation, Error, FeeSplit, Role};
 
 pub const MAX_FEE_BPS: u32 = 1_000;
 pub const BPS_DENOMINATOR: i128 = 10_000;
@@ -74,6 +74,7 @@ impl FeeManager {
             Some(bps) => {
                 validation::require_bps(bps, MAX_FEE_BPS)?;
                 env.storage().persistent().set(&key, &bps);
+                ttl::extend_persistent(&env, &key);
             }
             None => env.storage().persistent().remove(&key),
         }
@@ -83,15 +84,14 @@ impl FeeManager {
 
     /// Effective fee for `merchant`: override if present, else the default.
     pub fn fee_bps_for(env: Env, merchant: Address) -> u32 {
-        env.storage()
-            .persistent()
-            .get(&DataKey::MerchantFee(merchant))
-            .unwrap_or_else(|| {
-                env.storage()
-                    .instance()
-                    .get(&DataKey::DefaultFeeBps)
-                    .unwrap_or(0)
-            })
+        let key = DataKey::MerchantFee(merchant);
+        ttl::extend_persistent(&env, &key);
+        env.storage().persistent().get(&key).unwrap_or_else(|| {
+            env.storage()
+                .instance()
+                .get(&DataKey::DefaultFeeBps)
+                .unwrap_or(0)
+        })
     }
 
     pub fn default_fee_bps(env: Env) -> u32 {
@@ -166,6 +166,12 @@ impl FeeManager {
     /// The primary administrator recorded by `initialize`/`transfer_admin`.
     pub fn admin(env: Env) -> Option<Address> {
         access::admin(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

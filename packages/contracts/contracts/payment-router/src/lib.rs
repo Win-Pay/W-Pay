@@ -34,8 +34,8 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, String};
 use wpay_common::{
-    access, pause, tokens, validation, Error, FeeManagerClient, FeeSplit, Merchant, MerchantStatus,
-    RegistryClient, Role,
+    access, pause, tokens, ttl, validation, Error, FeeManagerClient, FeeSplit, Merchant,
+    MerchantStatus, RegistryClient, Role,
 };
 
 pub use wpay_common::{Payment, PaymentStatus};
@@ -139,6 +139,7 @@ impl PaymentRouter {
         env.storage()
             .persistent()
             .set(&DataKey::Payment(id), &payment);
+        ttl::extend_persistent(&env, &DataKey::Payment(id));
         env.storage()
             .instance()
             .set(&DataKey::NextPaymentId, &(id + 1));
@@ -148,6 +149,7 @@ impl PaymentRouter {
         env.storage()
             .persistent()
             .set(&volume_key, &(volume + amount));
+        ttl::extend_persistent(&env, &volume_key);
 
         // The token is part of the event payload so the indexer and any other
         // consumer can verify which asset actually settled the payment.
@@ -187,6 +189,7 @@ impl PaymentRouter {
         env.storage()
             .persistent()
             .set(&DataKey::Payment(payment_id), &payment);
+        ttl::extend_persistent(&env, &DataKey::Payment(payment_id));
 
         env.events().publish(
             (symbol_short!("refund"), payment_id),
@@ -327,6 +330,12 @@ impl PaymentRouter {
 
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

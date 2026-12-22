@@ -39,7 +39,7 @@
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Symbol,
 };
-use wpay_common::{access, Error, Role};
+use wpay_common::{access, ttl, Error, Role};
 
 /// Well-known configuration keys plus an escape hatch for app-specific values.
 #[contracttype]
@@ -209,6 +209,12 @@ impl ConfigurationManager {
 
     pub fn has(env: Env, key: ConfigKey) -> bool {
         env.storage().instance().has(&DataKey::Config(key))
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

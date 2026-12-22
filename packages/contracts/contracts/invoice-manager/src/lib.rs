@@ -26,7 +26,8 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, String};
 use wpay_common::{
-    access, pause, validation, Error, Merchant, MerchantStatus, RegistryClient, Role, RouterClient,
+    access, pause, ttl, validation, Error, Merchant, MerchantStatus, RegistryClient, Role,
+    RouterClient,
 };
 
 pub const MAX_MEMO_LEN: u32 = 64;
@@ -129,6 +130,7 @@ impl InvoiceManager {
         env.storage()
             .persistent()
             .set(&DataKey::Invoice(id), &invoice);
+        ttl::extend_persistent(&env, &DataKey::Invoice(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         let count: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         env.storage().instance().set(&DataKey::Count, &(count + 1));
@@ -173,6 +175,7 @@ impl InvoiceManager {
         env.storage()
             .persistent()
             .set(&DataKey::Invoice(invoice_id), &invoice);
+        ttl::extend_persistent(&env, &DataKey::Invoice(invoice_id));
         let open: u64 = env
             .storage()
             .instance()
@@ -202,6 +205,7 @@ impl InvoiceManager {
         env.storage()
             .persistent()
             .set(&DataKey::Invoice(invoice_id), &invoice);
+        ttl::extend_persistent(&env, &DataKey::Invoice(invoice_id));
         let open: u64 = env
             .storage()
             .instance()
@@ -230,6 +234,7 @@ impl InvoiceManager {
         env.storage()
             .persistent()
             .set(&DataKey::Invoice(invoice_id), &invoice);
+        ttl::extend_persistent(&env, &DataKey::Invoice(invoice_id));
         let open: u64 = env
             .storage()
             .instance()
@@ -349,6 +354,12 @@ impl InvoiceManager {
 
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

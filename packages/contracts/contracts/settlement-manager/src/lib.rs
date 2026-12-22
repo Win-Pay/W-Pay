@@ -26,7 +26,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, Vec};
-use wpay_common::{access, pause, tokens, validation, Error, Role};
+use wpay_common::{access, pause, tokens, ttl, validation, Error, Role};
 
 pub const MAX_ENTRIES: u32 = 20;
 /// Maximum span of a settlement period (90 days). Mirrored by the API.
@@ -116,6 +116,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Window(id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         let count: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         env.storage().instance().set(&DataKey::Count, &(count + 1));
@@ -158,6 +159,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Window(window_id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(window_id));
         env.events()
             .publish((symbol_short!("entry"), window_id), (payee, amount));
         Ok(window.total)
@@ -178,6 +180,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Window(window_id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(window_id));
         env.events().publish(
             (symbol_short!("close"), window_id),
             (window.entries.len(), window.total),
@@ -200,6 +203,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Pool(token.clone()), &pool);
+        ttl::extend_persistent(&env, &DataKey::Pool(token.clone()));
         env.events()
             .publish((symbol_short!("fund"), token), (from, amount, pool));
         Ok(pool)
@@ -236,11 +240,13 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Pool(window.token.clone()), &(pool - window.total));
+        ttl::extend_persistent(&env, &DataKey::Pool(window.token.clone()));
         window.status = WindowStatus::Executed;
         window.executed_at = Some(env.ledger().timestamp());
         env.storage()
             .persistent()
             .set(&DataKey::Window(window_id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(window_id));
         env.events().publish(
             (symbol_short!("execute"), window_id),
             (operator, window.total),
@@ -260,6 +266,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Window(window_id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(window_id));
         env.events()
             .publish((symbol_short!("cancel"), window_id), caller);
         Ok(())
@@ -343,6 +350,12 @@ impl SettlementManager {
 
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

@@ -40,7 +40,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, BytesN, Env};
-use wpay_common::{access, Error, Role};
+use wpay_common::{access, ttl, Error, Role};
 
 pub const MIN_DELAY_SECS: u64 = 3_600;
 pub const MAX_DELAY_SECS: u64 = 30 * 86_400;
@@ -265,6 +265,12 @@ impl UpgradeManager {
     /// The primary administrator recorded by `initialize`/`transfer_admin`.
     pub fn admin(env: Env) -> Option<Address> {
         access::admin(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 
