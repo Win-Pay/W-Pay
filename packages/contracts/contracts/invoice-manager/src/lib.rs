@@ -312,6 +312,27 @@ impl InvoiceManager {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
     }

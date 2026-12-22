@@ -94,8 +94,7 @@ impl RoleManager {
             env.storage().persistent().set(&count_key, &(count + 1));
         }
 
-        env.events()
-            .publish((symbol_short!("grant"), role), (caller, account));
+        // `access::grant` publishes the ("grant", role) event.
         Ok(())
     }
 
@@ -125,19 +124,15 @@ impl RoleManager {
             .persistent()
             .set(&DataKey::RoleCount(role), &kept.len());
 
-        env.events()
-            .publish((symbol_short!("revoke"), role), (caller, account));
+        // `access::revoke` publishes the ("revoke", role) event.
         Ok(())
     }
 
     /// Hands `Admin` to `new_admin` without leaving the old admin in place.
-    /// The caller keeps no privileges afterwards.
+    /// Both addresses must sign; the caller loses `Admin` in the same call.
     pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
-        access::require_initialized(&env)?;
-        access::grant(&env, &caller, Role::Admin, &new_admin)?;
-        // The self-revoke guard exists to stop an admin stranding the
-        // registry; a handover legitimately removes the outgoing admin.
-        access::revoke_unchecked(&env, Role::Admin, &caller);
+        // Grants the new admin, removes the caller and publishes ("xfer",).
+        access::transfer_admin(&env, &caller, &new_admin)?;
 
         let key = DataKey::Holders(Role::Admin);
         let holders: Vec<Address> = env
@@ -158,10 +153,12 @@ impl RoleManager {
         env.storage()
             .persistent()
             .set(&DataKey::RoleCount(Role::Admin), &kept.len());
-
-        env.events()
-            .publish((symbol_short!("xfer"),), (caller, new_admin));
         Ok(())
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
     }
 
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {

@@ -572,6 +572,18 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "Admin"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CCGYOKUS3JLE6FXCFB6IHE4EUNJD4VBHDNB4QKTIQQ6O4ADC7NI7IWE2"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "Count"
                           }
                         ]
@@ -672,6 +684,18 @@
                     "wasm": "74beb3d1766e5455fda0dc427f938b1490e614db4e1af37a884e05f94d87a7d6"
                   },
                   "storage": [
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Admin"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CCGYOKUS3JLE6FXCFB6IHE4EUNJD4VBHDNB4QKTIQQ6O4ADC7NI7IWE2"
+                      }
+                    },
                     {
                       "key": {
                         "vec": [
@@ -1049,6 +1073,18 @@
                     "wasm": "36cb30a16206e339600b3e02e18c499ee8ebafd6221bb78473568e1fe0c2db8b"
                   },
                   "storage": [
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Admin"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CCGYOKUS3JLE6FXCFB6IHE4EUNJD4VBHDNB4QKTIQQ6O4ADC7NI7IWE2"
+                      }
+                    },
                     {
                       "key": {
                         "vec": [

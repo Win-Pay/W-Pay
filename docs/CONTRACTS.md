@@ -174,8 +174,29 @@ Examples verified in tests: 200 bps of 10,000 → 200 fee / 9,800 net; 250 bps o
 - Pause checks run first; a paused contract returns `Error::Paused`.
 - The emergency-pause contract can pause specific contracts or all of them;
   unpause requires the same authority.
-- Admin grant/revoke events are emitted for auditability; an admin cannot revoke
-  their own last admin role.
+- Every contract exposes the same admin/role surface, backed by the shared
+  `wpay-common` `access` module:
+
+  | Entry point | Who | Effect |
+  | --- | --- | --- |
+  | `admin() -> Option<Address>` | anyone | primary admin recorded at `initialize` and moved by `transfer_admin` |
+  | `grant_role(caller, role, account)` | Admin | grants `role` |
+  | `revoke_role(caller, role, account)` | Admin | removes `role`; an admin cannot revoke its own `Admin` (`InvalidInput`) |
+  | `transfer_admin(caller, new_admin)` | Admin **and** `new_admin` sign | in one call `new_admin` gains `Admin` and becomes `admin()`, `caller` loses `Admin`; transferring to self is `InvalidInput` |
+
+  Requiring the incoming admin's signature means a mistyped address cannot lock
+  a contract out. `transfer_admin` only moves `Admin`; revoke any other role the
+  outgoing key holds with `revoke_role`. Revoking `Admin` from the address that
+  `admin()` reports moves `admin()` to the revoking admin. Contracts initialized
+  before `admin()` existed report `None` until their first `transfer_admin`.
+- Role changes are published for auditability (`role-manager` keeps the same
+  schema and additionally maintains its holder lists):
+
+  | Change | Topics | Data |
+  | --- | --- | --- |
+  | grant | `("grant", role)` | `(caller, account)` |
+  | revoke | `("revoke", role)` | `(caller, account)` |
+  | admin transfer | `("xfer",)` | `(old_admin, new_admin)` |
 
 ## Events
 

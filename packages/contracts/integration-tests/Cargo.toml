@@ -22,4 +22,8 @@ escrow-manager = { package = "wpay-escrow-manager", path = "../contracts/escrow-
 configuration-manager = { package = "wpay-configuration-manager", path = "../contracts/configuration-manager" }
 governance = { package = "wpay-governance", path = "../contracts/governance" }
 upgrade-manager = { package = "wpay-upgrade-manager", path = "../contracts/upgrade-manager" }
+impact-nft = { package = "wpay-impact-nft", path = "../contracts/impact-nft" }
+role-manager = { package = "wpay-role-manager", path = "../contracts/role-manager" }
+settlement-manager = { package = "wpay-settlement-manager", path = "../contracts/settlement-manager" }
+subscription-manager = { package = "wpay-subscription-manager", path = "../contracts/subscription-manager" }
 wpay-common = { workspace = true }
