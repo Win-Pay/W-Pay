@@ -245,6 +245,7 @@ async function mockMerchantApi(page: Page): Promise<{
     if (path === "/v1/analytics/overview") {
       return json(200, {
         merchantId: MERCHANT_ID,
+        range: { from: "2026-11-24T00:00:00.000Z", to: "2026-12-24T00:00:00.000Z" },
         pendingRefunds: 0,
         byToken: [
           {
@@ -376,7 +377,12 @@ test("loads additional pages, retries failures, de-duplicates and resets on tab 
       return json(200, { feeBps: MERCHANT.feeBps, source: "fee_manager" });
     }
     if (path === "/v1/analytics/overview") {
-      return json(200, { merchantId: MERCHANT_ID, pendingRefunds: 0, byToken: [] });
+      return json(200, {
+        merchantId: MERCHANT_ID,
+        range: { from: "2026-11-24T00:00:00.000Z", to: "2026-12-24T00:00:00.000Z" },
+        pendingRefunds: 0,
+        byToken: [],
+      });
     }
     if (path === "/v1/payments") {
       const cursor = url.searchParams.get("cursor");

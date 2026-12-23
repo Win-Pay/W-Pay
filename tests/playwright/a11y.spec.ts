@@ -272,6 +272,7 @@ test.describe("merchant dashboard accessibility", () => {
       if (path === "/v1/analytics/overview") {
         return json(200, {
           merchantId: MERCHANT.id,
+          range: { from: "2026-11-24T00:00:00.000Z", to: "2026-12-24T00:00:00.000Z" },
           pendingRefunds: 0,
           byToken: [
             {

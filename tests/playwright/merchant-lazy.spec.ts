@@ -146,15 +146,22 @@ async function mockMerchant(page: Page): Promise<{ calls: Map<string, number> }>
     if (path === "/v1/analytics/overview") {
       return json(200, {
         merchantId: MERCHANT_ID,
-        grossVolume: "25000000",
-        feesPaid: "625000",
-        refundedVolume: "0",
-        paymentCount: 1,
-        settledCount: 1,
-        refundCount: 0,
+        range: { from: "2026-11-24T00:00:00.000Z", to: "2026-12-24T00:00:00.000Z" },
         pendingRefunds: 0,
-        averagePayment: "25000000",
-        daily: [],
+        byToken: [
+          {
+            token: "native",
+            grossVolume: "25000000",
+            feesPaid: "625000",
+            refundedVolume: "0",
+            paymentCount: 1,
+            settledCount: 1,
+            refundCount: 0,
+            pendingRefunds: 0,
+            averagePayment: "25000000",
+            daily: [],
+          },
+        ],
       });
     }
     if (path === "/v1/payments") return json(200, { items: [PAYMENT], nextCursor: null });
