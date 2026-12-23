@@ -182,6 +182,10 @@ pub enum Key {
     Paused,
     /// UpgradeManager contract authorized to approve wasm upgrades.
     UpgradeManager,
+    /// The primary administrator reported by `admin()`: set at initialization
+    /// and moved by [`access::transfer_admin`]. Contracts initialized before
+    /// this key existed report `None` until their first admin transfer.
+    Admin,
 }
 
 /// Role based access control backed by instance storage.
@@ -189,9 +193,17 @@ pub enum Key {
 /// Instance storage is deliberately used: role sets are small and bounded, and
 /// every privileged call needs the entry anyway, so this avoids an extra
 /// persistent-entry read on the hot path.
+///
+/// Every role change is published so off-chain audit trails can follow it:
+///
+/// | Change | Topics | Data |
+/// |---|---|---|
+/// | grant | `("grant", role)` | `(caller, account)` |
+/// | revoke | `("revoke", role)` | `(caller, account)` |
+/// | admin transfer | `("xfer",)` | `(old_admin, new_admin)` |
 pub mod access {
     use super::{Error, Key, Role};
-    use soroban_sdk::{Address, Env};
+    use soroban_sdk::{symbol_short, Address, Env};
 
     /// Records `admin` as the first administrator. Fails if already set, which
     /// makes re-initialization (and initialization front-running) impossible.
@@ -203,7 +215,17 @@ pub mod access {
         env.storage()
             .instance()
             .set(&Key::Role(Role::Admin, admin.clone()), &true);
+        env.storage().instance().set(&Key::Admin, admin);
+        super::ttl::extend_instance(env);
         Ok(())
+    }
+
+    /// The primary administrator, or `None` before initialization (and for a
+    /// contract initialized before the admin was recorded, until its first
+    /// [`transfer_admin`]). Other addresses may also hold `Admin` through
+    /// [`grant`]; check those with [`has_role`].
+    pub fn admin(env: &Env) -> Option<Address> {
+        env.storage().instance().get(&Key::Admin)
     }
 
     /// True once `init_admin` has run.
@@ -218,6 +240,10 @@ pub mod access {
         env.storage()
             .instance()
             .set(&Key::Role(role, account.clone()), &true);
+        env.events().publish(
+            (symbol_short!("grant"), role),
+            (caller.clone(), account.clone()),
+        );
         Ok(())
     }
 
@@ -234,13 +260,49 @@ pub mod access {
         env.storage()
             .instance()
             .remove(&Key::Role(role, account.clone()));
+        // The recorded primary admin must always hold `Admin`; when another
+        // admin removes it, the caller (still an admin) takes its place.
+        if role == Role::Admin && admin(env).as_ref() == Some(account) {
+            env.storage().instance().set(&Key::Admin, caller);
+        }
+        env.events().publish(
+            (symbol_short!("revoke"), role),
+            (caller.clone(), account.clone()),
+        );
+        Ok(())
+    }
+
+    /// Atomically hands `Admin` from `caller` to `new_admin`.
+    ///
+    /// Both addresses must authorize: the outgoing admin approves the handover
+    /// and the incoming one proves it controls the key, so a mistyped address
+    /// cannot lock the contract out. In one call `new_admin` gains `Admin`,
+    /// becomes the primary admin and `caller` loses `Admin`. Other roles held
+    /// by `caller` are left alone; revoke them separately if needed.
+    pub fn transfer_admin(env: &Env, caller: &Address, new_admin: &Address) -> Result<(), Error> {
+        require_initialized(env)?;
+        caller.require_auth();
+        require_role(env, Role::Admin, caller)?;
+        if caller == new_admin {
+            return Err(Error::InvalidInput);
+        }
+        new_admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&Key::Role(Role::Admin, new_admin.clone()), &true);
+        revoke_unchecked(env, Role::Admin, caller);
+        env.storage().instance().set(&Key::Admin, new_admin);
+        env.events().publish(
+            (symbol_short!("xfer"),),
+            (caller.clone(), new_admin.clone()),
+        );
         Ok(())
     }
 
     /// Removes a role without an authorization check.
     ///
     /// Reserved for flows that have already authorized their caller and need to
-    /// bypass the self-revoke guard, such as handing `Admin` over. Never expose
+    /// bypass the self-revoke guard, such as [`transfer_admin`]. Never expose
     /// this directly as a contract entry point.
     pub fn revoke_unchecked(env: &Env, role: Role, account: &Address) {
         env.storage()
@@ -260,6 +322,7 @@ pub mod access {
         if !has_role(env, role, account) {
             return Err(Error::Unauthorized);
         }
+        super::ttl::extend_instance(env);
         Ok(())
     }
 
@@ -321,7 +384,52 @@ pub mod pause {
         if is_paused(env) {
             return Err(Error::Paused);
         }
+        super::ttl::extend_instance(env);
         Ok(())
+    }
+}
+
+/// Storage TTL policy shared by every contract.
+///
+/// Soroban archives instance and persistent entries whose TTL runs out. W-Pay
+/// keeps them live in three ways:
+///
+/// * every write of a persistent record extends that record;
+/// * every privileged or pause-guarded call extends the contract instance
+///   (which holds roles, pause state, configuration and the contract code
+///   reference), so an active contract never expires;
+/// * every contract exposes a permissionless `extend_ttl` entry point, and the
+///   registries that other contracts read on the payment path extend the record
+///   they return, so idle state can be kept alive by anyone paying the rent.
+///
+/// An entry is topped up to [`EXTEND_TO`] once its remaining TTL falls below
+/// [`THRESHOLD`], so a busy contract pays for at most one extension per day.
+pub mod ttl {
+    use soroban_sdk::{Env, IntoVal, Val};
+
+    /// Ledgers per day at the ~5 second target close time.
+    pub const DAY_IN_LEDGERS: u32 = 17_280;
+    /// Remaining TTL after an extension: 30 days, well under the network's
+    /// maximum entry TTL.
+    pub const EXTEND_TO: u32 = 30 * DAY_IN_LEDGERS;
+    /// Extend only when fewer than 29 days remain.
+    pub const THRESHOLD: u32 = EXTEND_TO - DAY_IN_LEDGERS;
+
+    /// Extends the contract instance and its code.
+    pub fn extend_instance(env: &Env) {
+        env.storage().instance().extend_ttl(THRESHOLD, EXTEND_TO);
+    }
+
+    /// Extends a persistent entry if it exists; missing keys are ignored so
+    /// callers can extend unconditionally after a read or write.
+    pub fn extend_persistent<K>(env: &Env, key: &K)
+    where
+        K: IntoVal<Env, Val>,
+    {
+        let storage = env.storage().persistent();
+        if storage.has(key) {
+            storage.extend_ttl(key, THRESHOLD, EXTEND_TO);
+        }
     }
 }
 
@@ -457,6 +565,9 @@ pub mod upgrade {
 }
 
 #[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use soroban_sdk::testutils::Address as _;
@@ -468,7 +579,23 @@ mod tests {
     pub struct Harness;
 
     #[contractimpl]
-    impl Harness {}
+    impl Harness {
+        pub fn init(env: Env, admin: Address) {
+            access::init_admin(&env, &admin).unwrap();
+        }
+        pub fn grant(env: Env, caller: Address, account: Address) {
+            access::grant(&env, &caller, Role::Operator, &account).unwrap();
+        }
+        pub fn revoke(env: Env, caller: Address, account: Address) {
+            access::revoke(&env, &caller, Role::Operator, &account).unwrap();
+        }
+        pub fn transfer(env: Env, caller: Address, new_admin: Address) {
+            access::transfer_admin(&env, &caller, &new_admin).unwrap();
+        }
+        pub fn admin(env: Env) -> Option<Address> {
+            access::admin(&env)
+        }
+    }
 
     fn harness(env: &Env) -> soroban_sdk::Address {
         env.register(Harness, ())
@@ -525,10 +652,225 @@ mod tests {
     }
 
     #[test]
+    fn admin_getter_tracks_initialization() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = harness(&env);
+        let admin = Address::generate(&env);
+        env.as_contract(&id, || {
+            assert_eq!(access::admin(&env), None);
+            access::init_admin(&env, &admin).unwrap();
+            assert_eq!(access::admin(&env), Some(admin.clone()));
+        });
+    }
+
+    // Soroban allows one `require_auth` per address per frame, so each step
+    // below runs in its own `as_contract` frame, like separate transactions.
+
+    #[test]
+    fn transfer_admin_hands_over_atomically() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = harness(&env);
+        let old = Address::generate(&env);
+        let multisig = Address::generate(&env);
+        let target = Address::generate(&env);
+        env.as_contract(&id, || access::init_admin(&env, &old).unwrap());
+        env.as_contract(&id, || {
+            access::transfer_admin(&env, &old, &multisig).unwrap()
+        });
+        env.as_contract(&id, || {
+            assert_eq!(access::admin(&env), Some(multisig.clone()));
+            assert!(access::has_role(&env, Role::Admin, &multisig));
+            assert!(!access::has_role(&env, Role::Admin, &old));
+        });
+        // The old key has no privileges left.
+        env.as_contract(&id, || {
+            assert_eq!(
+                access::grant(&env, &old, Role::Operator, &target),
+                Err(Error::Unauthorized)
+            )
+        });
+        env.as_contract(&id, || {
+            assert_eq!(
+                access::transfer_admin(&env, &old, &target),
+                Err(Error::Unauthorized)
+            )
+        });
+        env.as_contract(&id, || {
+            access::grant(&env, &multisig, Role::Operator, &target).unwrap()
+        });
+    }
+
+    #[test]
+    fn transfer_admin_rejects_self_and_requires_both_signatures() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = harness(&env);
+        let admin = Address::generate(&env);
+        let next = Address::generate(&env);
+        env.as_contract(&id, || access::init_admin(&env, &admin).unwrap());
+        env.as_contract(&id, || {
+            assert_eq!(
+                access::transfer_admin(&env, &admin, &admin),
+                Err(Error::InvalidInput)
+            )
+        });
+        let client = HarnessClient::new(&env, &id);
+        client.transfer(&admin, &next);
+        let signers: std::vec::Vec<Address> = env.auths().iter().map(|(a, _)| a.clone()).collect();
+        assert!(signers.contains(&admin) && signers.contains(&next));
+        assert!(client.admin() == Some(next));
+    }
+
+    #[test]
+    fn transfer_admin_requires_initialization() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = harness(&env);
+        let a = Address::generate(&env);
+        let b = Address::generate(&env);
+        env.as_contract(&id, || {
+            assert_eq!(
+                access::transfer_admin(&env, &a, &b),
+                Err(Error::NotInitialized)
+            );
+        });
+    }
+
+    #[test]
+    fn revoking_the_primary_admin_moves_it_to_the_caller() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = harness(&env);
+        let first = Address::generate(&env);
+        let second = Address::generate(&env);
+        env.as_contract(&id, || access::init_admin(&env, &first).unwrap());
+        env.as_contract(&id, || {
+            access::grant(&env, &first, Role::Admin, &second).unwrap()
+        });
+        env.as_contract(&id, || {
+            access::revoke(&env, &second, Role::Admin, &first).unwrap()
+        });
+        env.as_contract(&id, || {
+            assert_eq!(access::admin(&env), Some(second.clone()));
+            assert!(!access::has_role(&env, Role::Admin, &first));
+        });
+    }
+
+    #[test]
+    fn role_changes_emit_events() {
+        use soroban_sdk::testutils::Events as _;
+        use soroban_sdk::{symbol_short, vec, IntoVal};
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = harness(&env);
+        let admin = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let next = Address::generate(&env);
+        let client = HarnessClient::new(&env, &id);
+        client.init(&admin);
+
+        client.grant(&admin, &operator);
+        assert_eq!(
+            env.events().all(),
+            vec![
+                &env,
+                (
+                    id.clone(),
+                    (symbol_short!("grant"), Role::Operator).into_val(&env),
+                    (admin.clone(), operator.clone()).into_val(&env),
+                )
+            ]
+        );
+        client.revoke(&admin, &operator);
+        assert_eq!(
+            env.events().all(),
+            vec![
+                &env,
+                (
+                    id.clone(),
+                    (symbol_short!("revoke"), Role::Operator).into_val(&env),
+                    (admin.clone(), operator.clone()).into_val(&env),
+                )
+            ]
+        );
+        client.transfer(&admin, &next);
+        assert_eq!(
+            env.events().all(),
+            vec![
+                &env,
+                (
+                    id.clone(),
+                    (symbol_short!("xfer"),).into_val(&env),
+                    (admin.clone(), next.clone()).into_val(&env),
+                )
+            ]
+        );
+    }
+
+    #[test]
     fn positive_amounts_only() {
         assert_eq!(validation::require_positive(0), Err(Error::InvalidInput));
         assert_eq!(validation::require_positive(-5), Err(Error::InvalidInput));
         assert!(validation::require_positive(1).is_ok());
         assert!(validation::require_bps(1_001, 1_000).is_err());
+    }
+
+    #[test]
+    fn ttl_extends_written_entries_and_skips_missing_ones() {
+        use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+        use soroban_sdk::testutils::Ledger as _;
+        let env = Env::default();
+        let id = harness(&env);
+        env.as_contract(&id, || {
+            let key = Key::Paused;
+            env.storage().persistent().set(&key, &true);
+            ttl::extend_persistent(&env, &key);
+            assert_eq!(env.storage().persistent().get_ttl(&key), ttl::EXTEND_TO);
+            ttl::extend_instance(&env);
+            assert_eq!(env.storage().instance().get_ttl(), ttl::EXTEND_TO);
+            // A missing key is ignored instead of trapping.
+            ttl::extend_persistent(&env, &Key::Initialized);
+            assert!(!env.storage().persistent().has(&Key::Initialized));
+        });
+        // Within the threshold nothing is rewritten; past it the entry is
+        // topped up again.
+        env.ledger().with_mut(|l| l.sequence_number += 100);
+        env.as_contract(&id, || {
+            ttl::extend_persistent(&env, &Key::Paused);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&Key::Paused),
+                ttl::EXTEND_TO - 100
+            );
+        });
+        env.ledger()
+            .with_mut(|l| l.sequence_number += ttl::DAY_IN_LEDGERS);
+        env.as_contract(&id, || {
+            ttl::extend_persistent(&env, &Key::Paused);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&Key::Paused),
+                ttl::EXTEND_TO
+            );
+        });
+    }
+
+    #[test]
+    fn privileged_calls_keep_the_instance_alive() {
+        use soroban_sdk::testutils::storage::Instance as _;
+        use soroban_sdk::testutils::Ledger as _;
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = harness(&env);
+        let admin = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let client = HarnessClient::new(&env, &id);
+        client.init(&admin);
+        env.ledger()
+            .with_mut(|l| l.sequence_number += 10 * ttl::DAY_IN_LEDGERS);
+        client.grant(&admin, &operator);
+        env.as_contract(&id, || {
+            assert_eq!(env.storage().instance().get_ttl(), ttl::EXTEND_TO);
+        });
     }
 }

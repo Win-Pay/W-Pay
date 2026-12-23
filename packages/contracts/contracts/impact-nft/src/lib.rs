@@ -22,7 +22,7 @@
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short, Address, BytesN, Env, Symbol, Vec,
 };
-use wpay_common::{access, Error, Role};
+use wpay_common::{access, ttl, Error, Role};
 
 pub const MAX_PER_OWNER: u32 = 50;
 
@@ -101,14 +101,18 @@ impl ImpactNFT {
         env.storage()
             .persistent()
             .set(&DataKey::Achievement(id), &achievement);
+        ttl::extend_persistent(&env, &DataKey::Achievement(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         owned.push_back(id);
         env.storage().persistent().set(&owned_key, &owned);
+        ttl::extend_persistent(&env, &owned_key);
         env.storage().persistent().set(&kind_key, &true);
+        ttl::extend_persistent(&env, &kind_key);
 
         let count_key = DataKey::KindCount(kind.clone());
         let count: u64 = env.storage().persistent().get(&count_key).unwrap_or(0);
         env.storage().persistent().set(&count_key, &(count + 1));
+        ttl::extend_persistent(&env, &count_key);
         let total: u64 = env.storage().instance().get(&DataKey::Total).unwrap_or(0);
         env.storage().instance().set(&DataKey::Total, &(total + 1));
 
@@ -136,6 +140,7 @@ impl ImpactNFT {
             }
         }
         env.storage().persistent().set(&owned_key, &kept);
+        ttl::extend_persistent(&env, &owned_key);
         env.storage().persistent().remove(&DataKey::HasKind(
             achievement.owner.clone(),
             achievement.kind.clone(),
@@ -145,6 +150,7 @@ impl ImpactNFT {
         env.storage()
             .persistent()
             .set(&count_key, &count.saturating_sub(1));
+        ttl::extend_persistent(&env, &count_key);
         let total: u64 = env.storage().instance().get(&DataKey::Total).unwrap_or(0);
         env.storage()
             .instance()
@@ -225,8 +231,35 @@ impl ImpactNFT {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

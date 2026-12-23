@@ -35,14 +35,20 @@ are verified with a test transaction.
 
 ### 2. Contract admin transfer
 
-Contracts store an `Address` admin. Transfer it to the multisig account, not to
-a personal key:
+Each contract keeps its own `Admin` role and reports its primary admin through
+`admin()`. Transfer it to the multisig account, not to a personal key:
 
 1. Deploy and initialize with a temporary deployer only if necessary.
-2. Set roles (`role-manager`) and ownership/admin fields to the multisig.
-3. Verify each admin getter returns the multisig address.
-4. Renounce/disable the deployer key's admin role.
-5. Record the transfer transaction hash per contract.
+2. For every contract, call `transfer_admin(deployer, multisig)`. The call must
+   be signed by **both** the deployer and the multisig (at its quorum): in one
+   transaction the multisig gains `Admin` and the deployer loses it, so there
+   is never a window with no admin and a mistyped address is rejected.
+3. Revoke any other role the deployer still holds (for example `Operator` or
+   `Pauser`) with `revoke_role(multisig, role, deployer)`.
+4. Verify each contract's `admin()` returns the multisig address and
+   `has_role(Admin, deployer)` (where exposed) returns `false`.
+5. Record the transfer transaction hash per contract; each transfer emits an
+   `("xfer",)` event with `(old_admin, new_admin)`.
 
 Because Stellar multisig is account-level, a contract call signed by the
 multisig account requires the configured quorum; separate holders sign the same

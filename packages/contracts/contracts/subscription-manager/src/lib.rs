@@ -29,8 +29,8 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env};
 use wpay_common::{
-    access, pause, tokens, validation, Error, FeeManagerClient, FeeSplit, Merchant, MerchantStatus,
-    RegistryClient, Role,
+    access, pause, tokens, ttl, validation, Error, FeeManagerClient, FeeSplit, Merchant,
+    MerchantStatus, RegistryClient, Role,
 };
 
 /// Minimum allowed plan interval (60 seconds), mirrored by the API schema.
@@ -154,6 +154,7 @@ impl SubscriptionManager {
             created_at: env.ledger().timestamp(),
         };
         env.storage().persistent().set(&DataKey::Plan(id), &plan);
+        ttl::extend_persistent(&env, &DataKey::Plan(id));
         env.storage()
             .instance()
             .set(&DataKey::NextPlanId, &(id + 1));
@@ -214,10 +215,12 @@ impl SubscriptionManager {
         env.storage()
             .persistent()
             .set(&DataKey::Subscription(id), &subscription);
+        ttl::extend_persistent(&env, &DataKey::Subscription(id));
         env.storage().instance().set(&DataKey::NextSubId, &(id + 1));
         let held_key = DataKey::Held(plan.token.clone());
         let held: i128 = env.storage().persistent().get(&held_key).unwrap_or(0);
         env.storage().persistent().set(&held_key, &(held + total));
+        ttl::extend_persistent(&env, &held_key);
 
         // First cycle is charged immediately; the subscription is only created
         // if that charge succeeds.
@@ -289,7 +292,9 @@ impl SubscriptionManager {
         env.storage()
             .persistent()
             .set(&DataKey::Subscription(subscription_id), &subscription);
+        ttl::extend_persistent(&env, &DataKey::Subscription(subscription_id));
         env.storage().persistent().set(&held_key, &new_held);
+        ttl::extend_persistent(&env, &held_key);
         env.events().publish(
             (symbol_short!("topup"), subscription_id),
             (subscriber, cycles, prepaid),
@@ -303,6 +308,7 @@ impl SubscriptionManager {
     /// Returns the amount charged (`0` when the subscription had insufficient
     /// prepaid balance and was persisted as `Lapsed` without moving funds).
     pub fn charge(env: Env, subscription_id: u64) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         let mut subscription = Self::get_subscription(env.clone(), subscription_id)?;
         if subscription.status != SubscriptionStatus::Active {
             return Err(Error::InvalidState);
@@ -340,6 +346,7 @@ impl SubscriptionManager {
 
     /// Cancels and refunds the unspent prepayment to the subscriber.
     pub fn cancel(env: Env, subscriber: Address, subscription_id: u64) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         subscriber.require_auth();
         let mut subscription = Self::get_subscription(env.clone(), subscription_id)?;
         if subscription.subscriber != subscriber {
@@ -355,6 +362,7 @@ impl SubscriptionManager {
         env.storage()
             .persistent()
             .set(&DataKey::Subscription(subscription_id), &subscription);
+        ttl::extend_persistent(&env, &DataKey::Subscription(subscription_id));
         if refund > 0 {
             Self::release_held(&env, &plan.token, refund);
             tokens::transfer(
@@ -379,6 +387,7 @@ impl SubscriptionManager {
         plan_id: u64,
         active: bool,
     ) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         owner.require_auth();
         let mut plan = Self::get_plan(env.clone(), plan_id)?;
         if plan.owner != owner {
@@ -388,6 +397,7 @@ impl SubscriptionManager {
         env.storage()
             .persistent()
             .set(&DataKey::Plan(plan_id), &plan);
+        ttl::extend_persistent(&env, &DataKey::Plan(plan_id));
         env.events()
             .publish((symbol_short!("planact"), plan_id), (owner, active));
         Ok(())
@@ -470,6 +480,27 @@ impl SubscriptionManager {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
     }
@@ -484,6 +515,12 @@ impl SubscriptionManager {
 
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 
@@ -516,6 +553,7 @@ impl SubscriptionManager {
             env.storage()
                 .persistent()
                 .set(&DataKey::Subscription(subscription.id), subscription);
+            ttl::extend_persistent(env, &DataKey::Subscription(subscription.id));
             // Returning `Ok` keeps the `Lapsed` write committed; returning `Err`
             // would roll it back on Soroban.
             return Ok(ChargeOutcome::Lapsed);
@@ -567,6 +605,7 @@ impl SubscriptionManager {
         env.storage()
             .persistent()
             .set(&DataKey::Subscription(subscription.id), subscription);
+        ttl::extend_persistent(env, &DataKey::Subscription(subscription.id));
         Self::release_held_static(env, &plan.token, plan.amount);
         Ok(ChargeOutcome::Charged { lapsed })
     }
@@ -584,6 +623,7 @@ impl SubscriptionManager {
         env.storage()
             .persistent()
             .set(&DataKey::Held(token.clone()), &held.saturating_sub(amount));
+        ttl::extend_persistent(env, &DataKey::Held(token.clone()));
     }
 }
 

@@ -79,7 +79,7 @@ in the wallet. Admin roles cannot move merchant funds without on-chain authority
 | Multiple wallet adapters | **PARTIAL** | Freighter only (`packages/hooks`) |
 | Developer portal / interactive API docs host | **PARTIAL** | Swagger is served by the API; no portal app |
 | Subscription spending policy UI/API | **PARTIAL** | On-chain authorisation exists; limits/revocation are contract-level only |
-| Storage TTL management in contracts | **ABSENT** | No `extend_ttl` usage across the 16 crates |
+| Storage TTL management in contracts | **IMPLEMENTED IN CODE** | Shared `ttl` policy in `wpay-common`, used by all 16 crates; redeploy pending |
 | Contract resource/fuzz/invariant tests | **PARTIAL** | Two benchmark tests; no fuzz/invariant suite |
 | Independent Soroban audit | **BLOCKED** | None performed; see `AUDIT.md` |
 | Mainnet deployment | **BLOCKED** | No Mainnet deployment, no Mainnet authority/multisig executed |
@@ -102,9 +102,10 @@ in the wallet. Admin roles cannot move merchant funds without on-chain authority
    advertised.
 4. **Wallet breadth.** Only Freighter is wired. Albedo/xBull are requested by the
    brief and require adapters behind the existing `FreighterLike` abstraction.
-5. **Contract storage TTL.** Soroban persistent entries expire. No crate extends
-   TTL, so long-lived registries (merchant registry, roles, configuration) can
-   silently disappear after the network's TTL window.
+5. **Contract storage TTL.** Soroban entries expire. Every crate now extends
+   records on write and on payment-path reads, extends its instance on
+   privileged and guarded calls, and exposes a permissionless `extend_ttl`.
+   Deployed contracts still need the upgrade or redeploy.
 6. **Developer portal.** Swagger exists, but there is no hosted developer portal,
    sandbox walkthrough or error catalogue page as a product surface.
 7. **Settlement funding automation.** Batches and execution exist; funding and
@@ -120,7 +121,7 @@ in the wallet. Admin roles cannot move merchant funds without on-chain authority
 | Origin/CSRF/cookie handling | IMPLEMENTED | `app.ts`, `auth.ts`, integration tests |
 | Rate-limit fail-closed in production | IMPLEMENTED | `config.test.ts` |
 | Replay/idempotency | IMPLEMENTED | Idempotency keys, single-use SEP-53 challenges, event upserts |
-| Storage TTL expiry | **OPEN** | No `extend_ttl`; a real availability risk for registries |
+| Storage TTL expiry | **FIXED IN CODE** | Shared TTL policy and keep-alive entry points; redeploy pending |
 | Independent audit | **BLOCKED** | Not performed; must not be claimed |
 | Dependency advisory triage | IMPLEMENTED | `pnpm audit` gate, lockfile overrides, documented Rust advisory triage |
 | Backup/restore evidence | PARTIAL | Local drill passed; scheduled production backup job fails closed with no production secrets |

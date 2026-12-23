@@ -80,7 +80,7 @@ const QUERY_ROUTES: Record<string, string[]> = {
   "GET /v1/invoices": ["merchantId", "status", "limit", "cursor"],
   "GET /v1/merchants": ["status", "limit", "cursor"],
   "GET /v1/assets": ["code", "token"],
-  "GET /v1/analytics/overview": ["merchantId"],
+  "GET /v1/analytics/overview": ["merchantId", "from", "to", "days"],
   "GET /v1/settlements": ["merchantId", "limit", "cursor"],
   "GET /v1/admin/audit-logs": ["limit", "action", "entity", "cursor"],
   "GET /v1/admin/settlements/reconciliation": ["merchantId", "token"],

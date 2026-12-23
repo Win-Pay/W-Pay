@@ -196,8 +196,11 @@ on commit `89aa100` (2026-11-22).
 
 ## Verified properties
 
-- Every state-changing contract function checks authorization and pause state in
-  tests; refunds authorize the settlement address.
+- Every state-changing contract function checks authorization in tests, and
+  every entry point listed as pause-guarded in `CONTRACTS.md` rejects with
+  `Error::Paused`: an integration test registers all eight pausable contracts
+  with `EmergencyPause`, calls `pause_all`, and drives each guarded entry point
+  and each documented exemption. Refunds authorize the settlement address.
 - Fee arithmetic uses checked math and returns errors rather than trapping;
   the cap is enforced in two places.
 - API keys are stored hashed; plaintext is returned only at creation.
@@ -304,7 +307,8 @@ review checklist; function names link to the source in
 
 | Contract | Privileged / sensitive entry points | Authorization |
 | --- | --- | --- |
-| `role-manager` | `initialize`, `grant_role`, `revoke_role`, `transfer_admin` | first admin once; Admin role; self-revoke blocked |
+| every contract | `grant_role`, `revoke_role`, `transfer_admin` (read: `admin`) | Admin role; self-revoke blocked; `transfer_admin` needs both the outgoing and incoming admin to sign and moves `Admin` atomically; changes emit `grant`/`revoke`/`xfer` events |
+| `role-manager` | `initialize`, `grant_role`, `revoke_role`, `transfer_admin` | first admin once; Admin role; self-revoke blocked; also maintains holder lists |
 | `fee-manager` | `initialize`, `set_default_fee`, `set_merchant_fee` | Admin; fee cap enforced |
 | `merchant-registry` | `register`, `approve`, `suspend`, `reactivate`, `close`, `update_settlement`, `set_fee_bps`, `set_pause_authority`, `set_paused` | owner/Admin/Operator/merchant as documented |
 | `payment-router` | `create_payment`, `record_refund`, `set_treasury`, `set_registry`, `set_fee_manager`, pause setters | payer; refund manager; Admin |

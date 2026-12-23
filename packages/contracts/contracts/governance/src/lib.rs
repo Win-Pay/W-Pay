@@ -45,7 +45,7 @@
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short, Address, BytesN, Env, String, Vec,
 };
-use wpay_common::{access, Error, Role};
+use wpay_common::{access, ttl, Error, Role};
 
 pub const MAX_MEMBERS: u32 = 100;
 pub const MAX_DESCRIPTION_LEN: u32 = 256;
@@ -112,6 +112,7 @@ impl Governance {
         env.storage()
             .persistent()
             .set(&DataKey::Members, &Vec::<Address>::new(&env));
+        ttl::extend_persistent(&env, &DataKey::Members);
         Ok(())
     }
 
@@ -160,9 +161,11 @@ impl Governance {
         }
         members.push_back(member.clone());
         env.storage().persistent().set(&DataKey::Members, &members);
+        ttl::extend_persistent(&env, &DataKey::Members);
         env.storage()
             .persistent()
             .set(&DataKey::Membership(member.clone()), &true);
+        ttl::extend_persistent(&env, &DataKey::Membership(member.clone()));
         env.events()
             .publish((symbol_short!("member"),), (caller, member));
         Ok(())
@@ -187,6 +190,7 @@ impl Governance {
             }
         }
         env.storage().persistent().set(&DataKey::Members, &kept);
+        ttl::extend_persistent(&env, &DataKey::Members);
         env.storage()
             .persistent()
             .remove(&DataKey::Membership(member.clone()));
@@ -225,6 +229,7 @@ impl Governance {
         env.storage()
             .persistent()
             .set(&DataKey::Proposal(id), &proposal);
+        ttl::extend_persistent(&env, &DataKey::Proposal(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         env.events()
             .publish((symbol_short!("propose"), id), proposer);
@@ -251,6 +256,7 @@ impl Governance {
             return Err(Error::AlreadyVoted);
         }
         env.storage().persistent().set(&vote_key, &true);
+        ttl::extend_persistent(&env, &vote_key);
         if support {
             proposal.for_votes += 1;
         } else {
@@ -259,6 +265,7 @@ impl Governance {
         env.storage()
             .persistent()
             .set(&DataKey::Proposal(proposal_id), &proposal);
+        ttl::extend_persistent(&env, &DataKey::Proposal(proposal_id));
         env.events()
             .publish((symbol_short!("vote"), proposal_id), (voter, support));
         Ok(())
@@ -283,6 +290,7 @@ impl Governance {
         env.storage()
             .persistent()
             .set(&DataKey::Proposal(proposal_id), &proposal);
+        ttl::extend_persistent(&env, &DataKey::Proposal(proposal_id));
         env.events()
             .publish((symbol_short!("finalize"), proposal_id), proposal.status);
         Ok(proposal.status)
@@ -310,6 +318,7 @@ impl Governance {
         env.storage()
             .persistent()
             .set(&DataKey::Proposal(proposal_id), &proposal);
+        ttl::extend_persistent(&env, &DataKey::Proposal(proposal_id));
         env.events().publish(
             (symbol_short!("executed"), proposal_id),
             (caller, executed_action_hash),
@@ -330,6 +339,7 @@ impl Governance {
         env.storage()
             .persistent()
             .set(&DataKey::Proposal(proposal_id), &proposal);
+        ttl::extend_persistent(&env, &DataKey::Proposal(proposal_id));
         env.events()
             .publish((symbol_short!("cancel"), proposal_id), caller);
         Ok(())
@@ -405,6 +415,33 @@ impl Governance {
         account: Address,
     ) -> Result<(), Error> {
         access::grant(&env, &caller, role, &account)
+    }
+
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

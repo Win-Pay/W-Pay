@@ -20,7 +20,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, Vec};
-use wpay_common::{access, Error, Role};
+use wpay_common::{access, ttl, Error, Role};
 
 /// Upper bound on holders tracked per role. Keeps enumeration affordable.
 pub const MAX_HOLDERS_PER_ROLE: u32 = 100;
@@ -45,9 +45,11 @@ impl RoleManager {
         env.storage()
             .persistent()
             .set(&DataKey::Holders(Role::Admin), &holders);
+        ttl::extend_persistent(&env, &DataKey::Holders(Role::Admin));
         env.storage()
             .persistent()
             .set(&DataKey::RoleCount(Role::Admin), &1u32);
+        ttl::extend_persistent(&env, &DataKey::RoleCount(Role::Admin));
         env.events().publish((symbol_short!("init"),), admin);
         Ok(())
     }
@@ -89,13 +91,14 @@ impl RoleManager {
             }
             holders.push_back(account.clone());
             env.storage().persistent().set(&key, &holders);
+            ttl::extend_persistent(&env, &key);
             let count_key = DataKey::RoleCount(role);
             let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
             env.storage().persistent().set(&count_key, &(count + 1));
+            ttl::extend_persistent(&env, &count_key);
         }
 
-        env.events()
-            .publish((symbol_short!("grant"), role), (caller, account));
+        // `access::grant` publishes the ("grant", role) event.
         Ok(())
     }
 
@@ -121,23 +124,21 @@ impl RoleManager {
             }
         }
         env.storage().persistent().set(&key, &kept);
+        ttl::extend_persistent(&env, &key);
         env.storage()
             .persistent()
             .set(&DataKey::RoleCount(role), &kept.len());
+        ttl::extend_persistent(&env, &DataKey::RoleCount(role));
 
-        env.events()
-            .publish((symbol_short!("revoke"), role), (caller, account));
+        // `access::revoke` publishes the ("revoke", role) event.
         Ok(())
     }
 
     /// Hands `Admin` to `new_admin` without leaving the old admin in place.
-    /// The caller keeps no privileges afterwards.
+    /// Both addresses must sign; the caller loses `Admin` in the same call.
     pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
-        access::require_initialized(&env)?;
-        access::grant(&env, &caller, Role::Admin, &new_admin)?;
-        // The self-revoke guard exists to stop an admin stranding the
-        // registry; a handover legitimately removes the outgoing admin.
-        access::revoke_unchecked(&env, Role::Admin, &caller);
+        // Grants the new admin, removes the caller and publishes ("xfer",).
+        access::transfer_admin(&env, &caller, &new_admin)?;
 
         let key = DataKey::Holders(Role::Admin);
         let holders: Vec<Address> = env
@@ -155,13 +156,17 @@ impl RoleManager {
             kept.push_back(new_admin.clone());
         }
         env.storage().persistent().set(&key, &kept);
+        ttl::extend_persistent(&env, &key);
         env.storage()
             .persistent()
             .set(&DataKey::RoleCount(Role::Admin), &kept.len());
-
-        env.events()
-            .publish((symbol_short!("xfer"),), (caller, new_admin));
+        ttl::extend_persistent(&env, &DataKey::RoleCount(Role::Admin));
         Ok(())
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
     }
 
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
@@ -185,6 +190,12 @@ impl RoleManager {
             .persistent()
             .get(&DataKey::RoleCount(role))
             .unwrap_or(0)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

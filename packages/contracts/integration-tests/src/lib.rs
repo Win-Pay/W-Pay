@@ -9,6 +9,9 @@
 #![no_std]
 
 #[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
 mod tests {
     use configuration_manager::{ConfigKey, ConfigValue, ConfigurationManagerClient};
     use emergency_pause::EmergencyPauseClient;
@@ -507,5 +510,503 @@ mod tests {
         escrow.release(&payee, &id);
         assert_eq!(escrow.get(&id).status, EscrowStatus::Released);
         assert_eq!(TokenClient::new(&env, &token).balance(&payee), 4_000);
+    }
+
+    /// Registers every contract crate and initializes it with `admin`, so
+    /// workspace-wide properties (admin handover, pause coverage, TTL) can be
+    /// checked against the real binaries in one place.
+    fn all_contracts(env: &Env, admin: &Address) -> std::vec::Vec<(&'static str, Address)> {
+        use soroban_sdk::{IntoVal, Symbol, Val, Vec as SVec};
+        let dummy = Address::generate(env);
+        let a = admin.clone();
+        let entries: [(&'static str, Address, SVec<Val>); 16] = [
+            (
+                "configuration-manager",
+                env.register(configuration_manager::ConfigurationManager, ()),
+                (a.clone(),).into_val(env),
+            ),
+            (
+                "emergency-pause",
+                env.register(emergency_pause::EmergencyPause, ()),
+                (a.clone(),).into_val(env),
+            ),
+            (
+                "escrow-manager",
+                env.register(EscrowManager, ()),
+                (a.clone(),).into_val(env),
+            ),
+            (
+                "fee-manager",
+                env.register(fee_manager::FeeManager, ()),
+                (a.clone(), dummy.clone(), 100u32).into_val(env),
+            ),
+            (
+                "governance",
+                env.register(governance::Governance, ()),
+                (a.clone(), 86_400u64, 1u32).into_val(env),
+            ),
+            (
+                "impact-nft",
+                env.register(impact_nft::ImpactNFT, ()),
+                (a.clone(),).into_val(env),
+            ),
+            (
+                "invoice-manager",
+                env.register(invoice_manager::InvoiceManager, ()),
+                (a.clone(), dummy.clone(), dummy.clone()).into_val(env),
+            ),
+            (
+                "merchant-registry",
+                env.register(merchant_registry::MerchantRegistry, ()),
+                (a.clone(),).into_val(env),
+            ),
+            (
+                "payment-router",
+                env.register(PaymentRouter, ()),
+                (a.clone(), dummy.clone(), dummy.clone(), dummy.clone()).into_val(env),
+            ),
+            (
+                "price-oracle",
+                env.register(price_oracle::PriceOracle, ()),
+                (a.clone(), 600u64).into_val(env),
+            ),
+            (
+                "refund-manager",
+                env.register(refund_manager::RefundManager, ()),
+                (a.clone(), dummy.clone(), dummy.clone()).into_val(env),
+            ),
+            (
+                "role-manager",
+                env.register(role_manager::RoleManager, ()),
+                (a.clone(),).into_val(env),
+            ),
+            (
+                "settlement-manager",
+                env.register(settlement_manager::SettlementManager, ()),
+                (a.clone(),).into_val(env),
+            ),
+            (
+                "subscription-manager",
+                env.register(subscription_manager::SubscriptionManager, ()),
+                (a.clone(), dummy.clone(), dummy.clone()).into_val(env),
+            ),
+            (
+                "treasury-vault",
+                env.register(treasury_vault::TreasuryVault, ()),
+                (a.clone(),).into_val(env),
+            ),
+            (
+                "upgrade-manager",
+                env.register(UpgradeManager, ()),
+                (a.clone(), 3_600u64).into_val(env),
+            ),
+        ];
+        let mut out = std::vec::Vec::new();
+        for (name, id, args) in entries {
+            env.invoke_contract::<()>(&id, &Symbol::new(env, "initialize"), args);
+            out.push((name, id));
+        }
+        out
+    }
+
+    #[test]
+    fn every_contract_supports_an_atomic_admin_handover() {
+        use soroban_sdk::{IntoVal, Symbol};
+        use wpay_common::Error;
+        let env = Env::default();
+        env.mock_all_auths();
+        let deployer = Address::generate(&env);
+        let multisig = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let call = |id: &Address, f: &str, args: soroban_sdk::Vec<soroban_sdk::Val>| {
+            env.try_invoke_contract::<(), Error>(id, &Symbol::new(&env, f), args)
+        };
+
+        for (name, id) in all_contracts(&env, &deployer) {
+            let admin = || {
+                env.invoke_contract::<Option<Address>>(
+                    &id,
+                    &Symbol::new(&env, "admin"),
+                    soroban_sdk::vec![&env],
+                )
+            };
+            assert_eq!(
+                admin(),
+                Some(deployer.clone()),
+                "{name}: admin getter after initialize"
+            );
+
+            // Grant and revoke a role; an admin cannot revoke its own Admin role.
+            assert!(
+                call(
+                    &id,
+                    "grant_role",
+                    (deployer.clone(), Role::Operator, operator.clone()).into_val(&env)
+                )
+                .is_ok(),
+                "{name}: grant"
+            );
+            assert!(
+                call(
+                    &id,
+                    "revoke_role",
+                    (deployer.clone(), Role::Operator, operator.clone()).into_val(&env)
+                )
+                .is_ok(),
+                "{name}: revoke"
+            );
+            assert_eq!(
+                call(
+                    &id,
+                    "revoke_role",
+                    (deployer.clone(), Role::Admin, deployer.clone()).into_val(&env)
+                ),
+                Err(Ok(Error::InvalidInput)),
+                "{name}: self-revoke guard"
+            );
+            assert_eq!(
+                call(
+                    &id,
+                    "transfer_admin",
+                    (deployer.clone(), deployer.clone()).into_val(&env)
+                ),
+                Err(Ok(Error::InvalidInput)),
+                "{name}: transfer to self"
+            );
+
+            // Hand over to the multisig: the deployer key loses every admin power.
+            assert!(
+                call(
+                    &id,
+                    "transfer_admin",
+                    (deployer.clone(), multisig.clone()).into_val(&env)
+                )
+                .is_ok(),
+                "{name}: transfer"
+            );
+            let auths = env.auths();
+            let signers: std::vec::Vec<Address> = auths.iter().map(|(a, _)| a.clone()).collect();
+            assert!(
+                signers.contains(&deployer) && signers.contains(&multisig),
+                "{name}: both keys must sign the handover"
+            );
+            assert_eq!(
+                admin(),
+                Some(multisig.clone()),
+                "{name}: admin getter after transfer"
+            );
+            assert_eq!(
+                call(
+                    &id,
+                    "grant_role",
+                    (deployer.clone(), Role::Operator, operator.clone()).into_val(&env)
+                ),
+                Err(Ok(Error::Unauthorized)),
+                "{name}: old admin keeps no privileges"
+            );
+            assert_eq!(
+                call(
+                    &id,
+                    "transfer_admin",
+                    (deployer.clone(), operator.clone()).into_val(&env)
+                ),
+                Err(Ok(Error::Unauthorized)),
+                "{name}: old admin cannot transfer again"
+            );
+            assert!(
+                call(
+                    &id,
+                    "grant_role",
+                    (multisig.clone(), Role::Operator, operator.clone()).into_val(&env)
+                )
+                .is_ok(),
+                "{name}: new admin can grant"
+            );
+        }
+    }
+
+    /// Contracts whose mutating entry points honour the pause switch.
+    const PAUSABLE: [&str; 8] = [
+        "escrow-manager",
+        "invoice-manager",
+        "merchant-registry",
+        "payment-router",
+        "refund-manager",
+        "settlement-manager",
+        "subscription-manager",
+        "treasury-vault",
+    ];
+
+    #[test]
+    fn emergency_pause_halts_every_guarded_entry_point() {
+        use soroban_sdk::{IntoVal, Symbol, Val, Vec as SVec};
+        use wpay_common::Error;
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let contracts = all_contracts(&env, &admin);
+        let id_of = |name: &str| {
+            contracts
+                .iter()
+                .find(|(n, _)| *n == name)
+                .unwrap()
+                .1
+                .clone()
+        };
+        let pause = id_of("emergency-pause");
+
+        // Wire every pausable contract to EmergencyPause, then pause them all.
+        for name in PAUSABLE {
+            let target = id_of(name);
+            env.invoke_contract::<()>(
+                &target,
+                &Symbol::new(&env, "set_pause_authority"),
+                (admin.clone(), pause.clone()).into_val(&env),
+            );
+            env.invoke_contract::<()>(
+                &pause,
+                &Symbol::new(&env, "register_target"),
+                (admin.clone(), target).into_val(&env),
+            );
+        }
+        let paused: u32 = env.invoke_contract(
+            &pause,
+            &Symbol::new(&env, "pause_all"),
+            (admin.clone(),).into_val(&env),
+        );
+        assert_eq!(paused, PAUSABLE.len() as u32);
+
+        let a = Address::generate(&env);
+        let b = Address::generate(&env);
+        let memo = String::from_str(&env, "x");
+        let calls: std::vec::Vec<(&str, &str, SVec<Val>)> = std::vec![
+            (
+                "payment-router",
+                "create_payment",
+                (a.clone(), 1u64, b.clone(), 10i128, memo.clone()).into_val(&env)
+            ),
+            (
+                "payment-router",
+                "record_refund",
+                (a.clone(), 1u64, 1i128).into_val(&env)
+            ),
+            (
+                "invoice-manager",
+                "create",
+                (a.clone(), 1u64, b.clone(), 10i128, 9_999u64, memo.clone()).into_val(&env)
+            ),
+            ("invoice-manager", "pay", (a.clone(), 1u64).into_val(&env)),
+            (
+                "invoice-manager",
+                "cancel",
+                (a.clone(), 1u64).into_val(&env)
+            ),
+            ("invoice-manager", "mark_expired", (1u64,).into_val(&env)),
+            (
+                "escrow-manager",
+                "create",
+                (
+                    a.clone(),
+                    b.clone(),
+                    admin.clone(),
+                    b.clone(),
+                    10i128,
+                    9_999u64
+                )
+                    .into_val(&env)
+            ),
+            (
+                "escrow-manager",
+                "release",
+                (a.clone(), 1u64).into_val(&env)
+            ),
+            ("escrow-manager", "refund", (a.clone(), 1u64).into_val(&env)),
+            (
+                "escrow-manager",
+                "dispute",
+                (a.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "escrow-manager",
+                "resolve",
+                (a.clone(), 1u64, true).into_val(&env)
+            ),
+            (
+                "subscription-manager",
+                "create_plan",
+                (a.clone(), 1u64, b.clone(), 10i128, 3_600u64).into_val(&env)
+            ),
+            (
+                "subscription-manager",
+                "subscribe",
+                (a.clone(), 1u64, 1u32).into_val(&env)
+            ),
+            (
+                "subscription-manager",
+                "top_up",
+                (a.clone(), 1u64, 1u32).into_val(&env)
+            ),
+            ("subscription-manager", "charge", (1u64,).into_val(&env)),
+            (
+                "subscription-manager",
+                "cancel",
+                (a.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "subscription-manager",
+                "set_plan_active",
+                (a.clone(), 1u64, false).into_val(&env)
+            ),
+            (
+                "merchant-registry",
+                "register",
+                (a.clone(), b.clone(), memo.clone(), 0u32).into_val(&env)
+            ),
+            (
+                "merchant-registry",
+                "approve",
+                (admin.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "merchant-registry",
+                "reactivate",
+                (admin.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "merchant-registry",
+                "close",
+                (a.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "merchant-registry",
+                "update_settlement",
+                (a.clone(), 1u64, b.clone()).into_val(&env)
+            ),
+            (
+                "merchant-registry",
+                "set_fee_bps",
+                (admin.clone(), 1u64, 10u32).into_val(&env)
+            ),
+            (
+                "settlement-manager",
+                "open_window",
+                (admin.clone(), b.clone(), 1u64, 2u64).into_val(&env)
+            ),
+            (
+                "settlement-manager",
+                "add_entry",
+                (admin.clone(), 1u64, a.clone(), 10i128).into_val(&env)
+            ),
+            (
+                "settlement-manager",
+                "close_window",
+                (admin.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "settlement-manager",
+                "fund",
+                (a.clone(), b.clone(), 10i128).into_val(&env)
+            ),
+            (
+                "settlement-manager",
+                "execute",
+                (admin.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "treasury-vault",
+                "withdraw",
+                (admin.clone(), b.clone(), a.clone(), 10i128).into_val(&env)
+            ),
+            (
+                "treasury-vault",
+                "schedule_withdrawal",
+                (admin.clone(), b.clone(), a.clone(), 10i128).into_val(&env)
+            ),
+            (
+                "treasury-vault",
+                "execute_withdrawal",
+                (admin.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "refund-manager",
+                "request",
+                (a.clone(), 1u64, 1i128, memo.clone()).into_val(&env)
+            ),
+            (
+                "refund-manager",
+                "approve",
+                (a.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "refund-manager",
+                "reject",
+                (a.clone(), 1u64, memo.clone()).into_val(&env)
+            ),
+        ];
+        for (name, function, args) in calls {
+            let result = env.try_invoke_contract::<Val, Error>(
+                &id_of(name),
+                &Symbol::new(&env, function),
+                args,
+            );
+            assert_eq!(
+                result.err(),
+                Some(Ok(Error::Paused)),
+                "{name}.{function} must reject while paused"
+            );
+        }
+
+        // Containment actions and treasury inflows are intentionally not paused:
+        // they fail here only because the records or balances do not exist,
+        // never with `Paused`.
+        let exempt: std::vec::Vec<(&str, &str, SVec<Val>)> = std::vec![
+            (
+                "merchant-registry",
+                "suspend",
+                (admin.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "treasury-vault",
+                "cancel_withdrawal",
+                (admin.clone(), 1u64).into_val(&env)
+            ),
+            (
+                "treasury-vault",
+                "deposit",
+                (a.clone(), b.clone(), 10i128).into_val(&env)
+            ),
+            (
+                "settlement-manager",
+                "cancel",
+                (admin.clone(), 1u64).into_val(&env)
+            ),
+        ];
+        for (name, function, args) in exempt {
+            let result = env.try_invoke_contract::<Val, Error>(
+                &id_of(name),
+                &Symbol::new(&env, function),
+                args,
+            );
+            assert_ne!(
+                result.err(),
+                Some(Ok(Error::Paused)),
+                "{name}.{function} is a containment action"
+            );
+        }
+
+        let unpaused: u32 = env.invoke_contract(
+            &pause,
+            &Symbol::new(&env, "unpause_all"),
+            (admin.clone(),).into_val(&env),
+        );
+        assert_eq!(unpaused, PAUSABLE.len() as u32);
+        for name in PAUSABLE {
+            let is_paused: bool = env.invoke_contract(
+                &id_of(name),
+                &Symbol::new(&env, "is_paused"),
+                soroban_sdk::vec![&env],
+            );
+            assert!(!is_paused, "{name} resumes after unpause_all");
+        }
     }
 }

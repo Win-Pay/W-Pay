@@ -26,7 +26,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, Vec};
-use wpay_common::{access, pause, tokens, validation, Error, Role};
+use wpay_common::{access, pause, tokens, ttl, validation, Error, Role};
 
 pub const MAX_ENTRIES: u32 = 20;
 /// Maximum span of a settlement period (90 days). Mirrored by the API.
@@ -89,6 +89,7 @@ impl SettlementManager {
         period_start: u64,
         period_end: u64,
     ) -> Result<u64, Error> {
+        pause::require_not_paused(&env)?;
         operator.require_auth();
         access::require_role(&env, Role::Operator, &operator)?;
         if period_start >= period_end {
@@ -115,6 +116,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Window(id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         let count: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         env.storage().instance().set(&DataKey::Count, &(count + 1));
@@ -132,6 +134,7 @@ impl SettlementManager {
         payee: Address,
         amount: i128,
     ) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         operator.require_auth();
         access::require_role(&env, Role::Operator, &operator)?;
         validation::require_positive(amount)?;
@@ -156,12 +159,14 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Window(window_id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(window_id));
         env.events()
             .publish((symbol_short!("entry"), window_id), (payee, amount));
         Ok(window.total)
     }
 
     pub fn close_window(env: Env, operator: Address, window_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         operator.require_auth();
         access::require_role(&env, Role::Operator, &operator)?;
         let mut window = Self::get_window(env.clone(), window_id)?;
@@ -175,6 +180,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Window(window_id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(window_id));
         env.events().publish(
             (symbol_short!("close"), window_id),
             (window.entries.len(), window.total),
@@ -184,6 +190,7 @@ impl SettlementManager {
 
     /// Adds `amount` of `token` to the contract's settlement pool.
     pub fn fund(env: Env, from: Address, token: Address, amount: i128) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         from.require_auth();
         validation::require_positive(amount)?;
         tokens::transfer(&env, &token, &from, &env.current_contract_address(), amount);
@@ -196,6 +203,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Pool(token.clone()), &pool);
+        ttl::extend_persistent(&env, &DataKey::Pool(token.clone()));
         env.events()
             .publish((symbol_short!("fund"), token), (from, amount, pool));
         Ok(pool)
@@ -232,11 +240,13 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Pool(window.token.clone()), &(pool - window.total));
+        ttl::extend_persistent(&env, &DataKey::Pool(window.token.clone()));
         window.status = WindowStatus::Executed;
         window.executed_at = Some(env.ledger().timestamp());
         env.storage()
             .persistent()
             .set(&DataKey::Window(window_id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(window_id));
         env.events().publish(
             (symbol_short!("execute"), window_id),
             (operator, window.total),
@@ -256,6 +266,7 @@ impl SettlementManager {
         env.storage()
             .persistent()
             .set(&DataKey::Window(window_id), &window);
+        ttl::extend_persistent(&env, &DataKey::Window(window_id));
         env.events()
             .publish((symbol_short!("cancel"), window_id), caller);
         Ok(())
@@ -304,6 +315,27 @@ impl SettlementManager {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
     }
@@ -318,6 +350,12 @@ impl SettlementManager {
 
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

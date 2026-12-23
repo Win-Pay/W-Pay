@@ -100,8 +100,21 @@ export interface AnalyticsTokenOverview {
   daily: Array<{ date: string; volume: string; count: number }>;
 }
 
+/**
+ * Date range for analytics. Pass `from`/`to` (ISO 8601 date or date-time; `from`
+ * inclusive, `to` exclusive) or `days` (1-366, ending now), not both. Defaults
+ * to the last 30 days.
+ */
+export interface AnalyticsRangeQuery {
+  from?: string;
+  to?: string;
+  days?: number;
+}
+
 export interface AnalyticsOverview {
   merchantId: string;
+  /** The window that was aggregated: `from` inclusive, `to` exclusive (ISO 8601). */
+  range: { from: string; to: string };
   pendingRefunds: number;
   /** Financial totals and daily series isolated per token; assets are never summed together. */
   byToken: AnalyticsTokenOverview[];
@@ -1000,9 +1013,9 @@ export class WPayApi {
   })();
 
   analytics = {
-    overview: (merchantId: string) =>
+    overview: (merchantId: string, range: AnalyticsRangeQuery = {}) =>
       this.http.request<AnalyticsOverview>("GET", "/v1/analytics/overview", undefined, {
-        query: { merchantId },
+        query: { merchantId, ...range },
       }),
   };
 

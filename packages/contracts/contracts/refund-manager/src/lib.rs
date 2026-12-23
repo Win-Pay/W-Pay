@@ -31,7 +31,8 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, String};
 use wpay_common::{
-    access, tokens, validation, Error, Merchant, Payment, RegistryClient, Role, RouterClient,
+    access, pause, tokens, ttl, validation, Error, Merchant, Payment, RegistryClient, Role,
+    RouterClient,
 };
 
 pub const MAX_REASON_LEN: u32 = 128;
@@ -95,6 +96,7 @@ impl RefundManager {
         amount: i128,
         reason: String,
     ) -> Result<u64, Error> {
+        pause::require_not_paused(&env)?;
         payer.require_auth();
         validation::require_positive(amount)?;
         if reason.len() > MAX_REASON_LEN {
@@ -125,6 +127,7 @@ impl RefundManager {
         env.storage()
             .persistent()
             .set(&DataKey::Refund(id), &refund);
+        ttl::extend_persistent(&env, &DataKey::Refund(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         let count: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         env.storage().instance().set(&DataKey::Count, &(count + 1));
@@ -145,6 +148,7 @@ impl RefundManager {
     /// Merchant approval: pays the payer and records the refund on the router.
     /// `settlement` must be the merchant's current settlement address.
     pub fn approve(env: Env, settlement: Address, refund_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         settlement.require_auth();
         let mut refund = Self::get(env.clone(), refund_id)?;
         if refund.status != RefundStatus::Pending {
@@ -182,6 +186,7 @@ impl RefundManager {
         env.storage()
             .persistent()
             .set(&DataKey::Refund(refund_id), &refund);
+        ttl::extend_persistent(&env, &DataKey::Refund(refund_id));
         Self::decrement_pending(&env);
 
         env.events().publish(
@@ -198,6 +203,7 @@ impl RefundManager {
         refund_id: u64,
         reason: String,
     ) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         settlement.require_auth();
         if reason.len() > MAX_REASON_LEN {
             return Err(Error::InvalidInput);
@@ -216,6 +222,7 @@ impl RefundManager {
         env.storage()
             .persistent()
             .set(&DataKey::Refund(refund_id), &refund);
+        ttl::extend_persistent(&env, &DataKey::Refund(refund_id));
         Self::decrement_pending(&env);
         env.events()
             .publish((symbol_short!("reject"), refund_id), settlement);
@@ -286,8 +293,47 @@ impl RefundManager {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
+    }
+
+    pub fn set_pause_authority(env: Env, caller: Address, authority: Address) -> Result<(), Error> {
+        pause::set_authority(&env, &caller, &authority)
+    }
+
+    pub fn set_paused(env: Env, caller: Address, paused: bool) -> Result<(), Error> {
+        pause::set_paused(&env, &caller, paused)
+    }
+
+    pub fn is_paused(env: Env) -> bool {
+        pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

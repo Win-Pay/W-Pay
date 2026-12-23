@@ -29,7 +29,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, String};
-use wpay_common::{access, validation, Error, Role};
+use wpay_common::{access, ttl, validation, Error, Role};
 
 pub use wpay_common::{Merchant, MerchantStatus};
 
@@ -95,9 +95,11 @@ impl MerchantRegistry {
         env.storage()
             .persistent()
             .set(&DataKey::Merchant(id), &merchant);
+        ttl::extend_persistent(&env, &DataKey::Merchant(id));
         env.storage()
             .persistent()
             .set(&DataKey::Owner(owner.clone()), &id);
+        ttl::extend_persistent(&env, &DataKey::Owner(owner.clone()));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         let count: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         env.storage().instance().set(&DataKey::Count, &(count + 1));
@@ -109,6 +111,7 @@ impl MerchantRegistry {
 
     /// Pending -> Active. Operator only.
     pub fn approve(env: Env, caller: Address, id: u64) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         caller.require_auth();
         access::require_role(&env, Role::Operator, &caller)?;
         let mut merchant = Self::get(env.clone(), id)?;
@@ -119,6 +122,7 @@ impl MerchantRegistry {
         env.storage()
             .persistent()
             .set(&DataKey::Merchant(id), &merchant);
+        ttl::extend_persistent(&env, &DataKey::Merchant(id));
         let active: u64 = env
             .storage()
             .instance()
@@ -144,6 +148,7 @@ impl MerchantRegistry {
         env.storage()
             .persistent()
             .set(&DataKey::Merchant(id), &merchant);
+        ttl::extend_persistent(&env, &DataKey::Merchant(id));
         let active: u64 = env
             .storage()
             .instance()
@@ -158,6 +163,7 @@ impl MerchantRegistry {
 
     /// Suspended -> Active. Operator only.
     pub fn reactivate(env: Env, caller: Address, id: u64) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         caller.require_auth();
         access::require_role(&env, Role::Operator, &caller)?;
         let mut merchant = Self::get(env.clone(), id)?;
@@ -168,6 +174,7 @@ impl MerchantRegistry {
         env.storage()
             .persistent()
             .set(&DataKey::Merchant(id), &merchant);
+        ttl::extend_persistent(&env, &DataKey::Merchant(id));
         let active: u64 = env
             .storage()
             .instance()
@@ -184,6 +191,7 @@ impl MerchantRegistry {
 
     /// Terminal offboarding by the owner.
     pub fn close(env: Env, owner: Address, id: u64) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         let mut merchant = Self::get(env.clone(), id)?;
         if merchant.owner != owner {
             return Err(Error::Unauthorized);
@@ -197,6 +205,7 @@ impl MerchantRegistry {
         env.storage()
             .persistent()
             .set(&DataKey::Merchant(id), &merchant);
+        ttl::extend_persistent(&env, &DataKey::Merchant(id));
         if was_active {
             let active: u64 = env
                 .storage()
@@ -218,6 +227,7 @@ impl MerchantRegistry {
         id: u64,
         settlement: Address,
     ) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         let mut merchant = Self::get(env.clone(), id)?;
         if merchant.owner != owner {
             return Err(Error::Unauthorized);
@@ -230,6 +240,7 @@ impl MerchantRegistry {
         env.storage()
             .persistent()
             .set(&DataKey::Merchant(id), &merchant);
+        ttl::extend_persistent(&env, &DataKey::Merchant(id));
         env.events()
             .publish((symbol_short!("settle"), id), settlement);
         Ok(())
@@ -237,6 +248,7 @@ impl MerchantRegistry {
 
     /// Updates legacy registry metadata only; this does not change FeeManager rates.
     pub fn set_fee_bps(env: Env, caller: Address, id: u64, fee_bps: u32) -> Result<(), Error> {
+        wpay_common::pause::require_not_paused(&env)?;
         caller.require_auth();
         access::require_role(&env, Role::Admin, &caller)?;
         validation::require_bps(fee_bps, MAX_FEE_BPS)?;
@@ -245,14 +257,27 @@ impl MerchantRegistry {
         env.storage()
             .persistent()
             .set(&DataKey::Merchant(id), &merchant);
+        ttl::extend_persistent(&env, &DataKey::Merchant(id));
         Ok(())
     }
 
     pub fn get(env: Env, id: u64) -> Result<Merchant, Error> {
-        env.storage()
+        let key = DataKey::Merchant(id);
+        let merchant = env
+            .storage()
             .persistent()
-            .get(&DataKey::Merchant(id))
-            .ok_or(Error::NotFound)
+            .get(&key)
+            .ok_or(Error::NotFound)?;
+        ttl::extend_persistent(&env, &key);
+        Ok(merchant)
+    }
+
+    /// Permissionless keep-alive for one merchant's record and owner index.
+    pub fn extend_merchant_ttl(env: Env, id: u64) -> Result<(), Error> {
+        let merchant = Self::get(env.clone(), id)?;
+        ttl::extend_persistent(&env, &DataKey::Owner(merchant.owner));
+        ttl::extend_instance(&env);
+        Ok(())
     }
 
     pub fn merchant_of(env: Env, owner: Address) -> Option<u64> {
@@ -299,6 +324,27 @@ impl MerchantRegistry {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     /// Sets the address allowed to pause this contract, normally the
     /// `EmergencyPause` contract. Admin only.
     pub fn set_pause_authority(env: Env, caller: Address, authority: Address) -> Result<(), Error> {
@@ -311,6 +357,12 @@ impl MerchantRegistry {
 
     pub fn is_paused(env: Env) -> bool {
         wpay_common::pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

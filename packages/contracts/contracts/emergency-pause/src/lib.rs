@@ -25,7 +25,7 @@
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short, Address, Env, IntoVal, Symbol, Val, Vec,
 };
-use wpay_common::{access, Error, Role};
+use wpay_common::{access, ttl, Error, Role};
 
 pub const MAX_TARGETS: u32 = 50;
 
@@ -46,6 +46,7 @@ impl EmergencyPause {
         env.storage()
             .persistent()
             .set(&DataKey::Targets, &Vec::<Address>::new(&env));
+        ttl::extend_persistent(&env, &DataKey::Targets);
         env.storage().instance().set(&DataKey::Paused, &false);
         Ok(())
     }
@@ -62,6 +63,7 @@ impl EmergencyPause {
         }
         targets.push_back(target.clone());
         env.storage().persistent().set(&DataKey::Targets, &targets);
+        ttl::extend_persistent(&env, &DataKey::Targets);
         env.events()
             .publish((symbol_short!("register"),), (caller, target));
         Ok(())
@@ -81,6 +83,7 @@ impl EmergencyPause {
             return Err(Error::NotFound);
         }
         env.storage().persistent().set(&DataKey::Targets, &kept);
+        ttl::extend_persistent(&env, &DataKey::Targets);
         Ok(())
     }
 
@@ -177,8 +180,35 @@ impl EmergencyPause {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

@@ -174,8 +174,77 @@ Examples verified in tests: 200 bps of 10,000 → 200 fee / 9,800 net; 250 bps o
 - Pause checks run first; a paused contract returns `Error::Paused`.
 - The emergency-pause contract can pause specific contracts or all of them;
   unpause requires the same authority.
-- Admin grant/revoke events are emitted for auditability; an admin cannot revoke
-  their own last admin role.
+- Pause coverage is explicit. In the pausable contracts every mutating entry
+  point below calls `pause::require_not_paused` before any auth, state or token
+  effect:
+
+  | Contract | Rejected while paused |
+  | --- | --- |
+  | `payment-router` | `create_payment`, `record_refund` |
+  | `invoice-manager` | `create`, `pay`, `cancel`, `mark_expired` |
+  | `escrow-manager` | `create`, `release`, `refund`, `dispute`, `resolve` |
+  | `subscription-manager` | `create_plan`, `subscribe`, `top_up`, `charge`, `cancel`, `set_plan_active` |
+  | `merchant-registry` | `register`, `approve`, `reactivate`, `close`, `update_settlement`, `set_fee_bps` |
+  | `settlement-manager` | `open_window`, `add_entry`, `close_window`, `fund`, `execute` |
+  | `treasury-vault` | `withdraw`, `schedule_withdrawal`, `execute_withdrawal` |
+  | `refund-manager` | `request`, `approve`, `reject` |
+
+  Intentionally allowed while paused, because they only contain an incident:
+  `merchant-registry.suspend`, `settlement-manager.cancel` and
+  `treasury-vault.cancel_withdrawal`. `treasury-vault.deposit` also stays open:
+  it only moves funds into the vault, so it adds no exposure. Admin and recovery entry points (role
+  changes, `transfer_admin`, pause setters, wiring setters, `upgrade`) also stay
+  available so operators can rotate keys and ship a fix during a pause.
+
+  Contracts with no pause surface, by design: `emergency-pause` (it is the
+  switch), `role-manager`, `upgrade-manager`, `governance` and
+  `configuration-manager` (administrative, needed for recovery), `fee-manager`
+  and `price-oracle` (read by value-moving contracts, which are themselves
+  paused) and `impact-nft` (no funds).
+- Every contract exposes the same admin/role surface, backed by the shared
+  `wpay-common` `access` module:
+
+  | Entry point | Who | Effect |
+  | --- | --- | --- |
+  | `admin() -> Option<Address>` | anyone | primary admin recorded at `initialize` and moved by `transfer_admin` |
+  | `grant_role(caller, role, account)` | Admin | grants `role` |
+  | `revoke_role(caller, role, account)` | Admin | removes `role`; an admin cannot revoke its own `Admin` (`InvalidInput`) |
+  | `transfer_admin(caller, new_admin)` | Admin **and** `new_admin` sign | in one call `new_admin` gains `Admin` and becomes `admin()`, `caller` loses `Admin`; transferring to self is `InvalidInput` |
+
+  Requiring the incoming admin's signature means a mistyped address cannot lock
+  a contract out. `transfer_admin` only moves `Admin`; revoke any other role the
+  outgoing key holds with `revoke_role`. Revoking `Admin` from the address that
+  `admin()` reports moves `admin()` to the revoking admin. Contracts initialized
+  before `admin()` existed report `None` until their first `transfer_admin`.
+- Role changes are published for auditability (`role-manager` keeps the same
+  schema and additionally maintains its holder lists):
+
+  | Change | Topics | Data |
+  | --- | --- | --- |
+  | grant | `("grant", role)` | `(caller, account)` |
+  | revoke | `("revoke", role)` | `(caller, account)` |
+  | admin transfer | `("xfer",)` | `(old_admin, new_admin)` |
+
+## Storage TTL
+
+Soroban archives instance and persistent entries whose TTL runs out. The
+shared `wpay-common` `ttl` module sets one policy for every contract:
+entries are topped up to 30 days (`EXTEND_TO`, 518,400 ledgers) once fewer
+than 29 days remain (`THRESHOLD`), so a busy contract pays for at most one
+extension per entry per day.
+
+| Storage | Holds | Kept alive by |
+| --- | --- | --- |
+| Instance | roles, primary admin, pause authority and flag, upgrade manager, configuration, counters, the contract code reference | every privileged call (`access::require_role`), every pause-guarded call, `init_admin`, and the permissionless `extend_ttl()` that every contract exposes |
+| Persistent | merchants and owner index, merchant fees, payments, invoices, escrows, plans and subscriptions, settlement windows and entries, treasury withdrawals, refunds, proposals, NFTs | every write of the record; `merchant-registry.get`/`is_active` and `fee-manager.fee_bps_for`, which the payment path calls, extend the record they read; `merchant-registry.extend_merchant_ttl(id)` refreshes a merchant and its owner index |
+
+Anyone can call the keep-alive entry points; they only pay rent and change no
+state. Operators should run `extend_ttl` on every contract, and
+`extend_merchant_ttl` for active merchants, from the maintenance job at least
+weekly. Records nobody touches for 30 days (for example a closed invoice) are
+allowed to archive. If a live entry is archived anyway, restore it with a
+`RestoreFootprint` operation (`stellar contract restore --id <id> --key ...`),
+then call the keep-alive entry point.
 
 ## Events
 
@@ -346,3 +415,5 @@ automatically.
   automatically, and Testnet delay values are not a substitute for multisig key
   custody. See [KEY_MANAGEMENT.md](KEY_MANAGEMENT.md).
 - No formal verification and no external audit.
+- TTL extension ships in the contract code; contracts already deployed keep
+  the old code until they are upgraded or redeployed.

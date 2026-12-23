@@ -26,7 +26,8 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, String};
 use wpay_common::{
-    access, pause, validation, Error, Merchant, MerchantStatus, RegistryClient, Role, RouterClient,
+    access, pause, ttl, validation, Error, Merchant, MerchantStatus, RegistryClient, Role,
+    RouterClient,
 };
 
 pub const MAX_MEMO_LEN: u32 = 64;
@@ -129,6 +130,7 @@ impl InvoiceManager {
         env.storage()
             .persistent()
             .set(&DataKey::Invoice(id), &invoice);
+        ttl::extend_persistent(&env, &DataKey::Invoice(id));
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
         let count: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
         env.storage().instance().set(&DataKey::Count, &(count + 1));
@@ -173,6 +175,7 @@ impl InvoiceManager {
         env.storage()
             .persistent()
             .set(&DataKey::Invoice(invoice_id), &invoice);
+        ttl::extend_persistent(&env, &DataKey::Invoice(invoice_id));
         let open: u64 = env
             .storage()
             .instance()
@@ -189,6 +192,7 @@ impl InvoiceManager {
 
     /// Merchant-owner cancellation. Only an open invoice can be cancelled.
     pub fn cancel(env: Env, owner: Address, invoice_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         owner.require_auth();
         let mut invoice = Self::get(env.clone(), invoice_id)?;
         if invoice.merchant != owner {
@@ -201,6 +205,7 @@ impl InvoiceManager {
         env.storage()
             .persistent()
             .set(&DataKey::Invoice(invoice_id), &invoice);
+        ttl::extend_persistent(&env, &DataKey::Invoice(invoice_id));
         let open: u64 = env
             .storage()
             .instance()
@@ -217,6 +222,7 @@ impl InvoiceManager {
     /// Marks an overdue invoice expired. Callable by anyone: the transition only
     /// depends on ledger time, so there is nothing to authorize.
     pub fn mark_expired(env: Env, invoice_id: u64) -> Result<(), Error> {
+        pause::require_not_paused(&env)?;
         let mut invoice = Self::get(env.clone(), invoice_id)?;
         if invoice.status != InvoiceStatus::Open {
             return Err(Error::InvalidState);
@@ -228,6 +234,7 @@ impl InvoiceManager {
         env.storage()
             .persistent()
             .set(&DataKey::Invoice(invoice_id), &invoice);
+        ttl::extend_persistent(&env, &DataKey::Invoice(invoice_id));
         let open: u64 = env
             .storage()
             .instance()
@@ -312,6 +319,27 @@ impl InvoiceManager {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
     }
@@ -326,6 +354,12 @@ impl InvoiceManager {
 
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 

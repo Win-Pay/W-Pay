@@ -30,7 +30,7 @@
 #![allow(deprecated)]
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env};
-use wpay_common::{access, pause, tokens, validation, Error, Role};
+use wpay_common::{access, pause, tokens, ttl, validation, Error, Role};
 
 /// Delay applied to withdrawals above the token threshold and to threshold
 /// increases (24 hours).
@@ -154,6 +154,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Withdrawal(id), &withdrawal);
+        ttl::extend_persistent(&env, &DataKey::Withdrawal(id));
         env.storage()
             .instance()
             .set(&DataKey::NextWithdrawalId, &(id + 1));
@@ -187,6 +188,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Withdrawal(withdrawal_id), &withdrawal);
+        ttl::extend_persistent(&env, &DataKey::Withdrawal(withdrawal_id));
         env.events().publish(
             (symbol_short!("executed"), withdrawal_id),
             (withdrawal.to, withdrawal.amount),
@@ -205,6 +207,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Withdrawal(withdrawal_id), &withdrawal);
+        ttl::extend_persistent(&env, &DataKey::Withdrawal(withdrawal_id));
         env.events()
             .publish((symbol_short!("cancelwd"), withdrawal_id), caller);
         Ok(())
@@ -361,6 +364,27 @@ impl TreasuryVault {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
     }
@@ -376,6 +400,12 @@ impl TreasuryVault {
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
     }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
+    }
 }
 
 impl TreasuryVault {
@@ -389,6 +419,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Balance(token.clone()), &balance);
+        ttl::extend_persistent(env, &DataKey::Balance(token.clone()));
         Ok(balance)
     }
 
@@ -404,6 +435,7 @@ impl TreasuryVault {
         env.storage()
             .persistent()
             .set(&DataKey::Balance(token.clone()), &(balance - amount));
+        ttl::extend_persistent(env, &DataKey::Balance(token.clone()));
         Ok(())
     }
 }

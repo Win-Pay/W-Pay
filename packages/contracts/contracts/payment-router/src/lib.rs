@@ -34,8 +34,8 @@
 
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Address, Env, String};
 use wpay_common::{
-    access, pause, tokens, validation, Error, FeeManagerClient, FeeSplit, Merchant, MerchantStatus,
-    RegistryClient, Role,
+    access, pause, tokens, ttl, validation, Error, FeeManagerClient, FeeSplit, Merchant,
+    MerchantStatus, RegistryClient, Role,
 };
 
 pub use wpay_common::{Payment, PaymentStatus};
@@ -139,6 +139,7 @@ impl PaymentRouter {
         env.storage()
             .persistent()
             .set(&DataKey::Payment(id), &payment);
+        ttl::extend_persistent(&env, &DataKey::Payment(id));
         env.storage()
             .instance()
             .set(&DataKey::NextPaymentId, &(id + 1));
@@ -148,6 +149,7 @@ impl PaymentRouter {
         env.storage()
             .persistent()
             .set(&volume_key, &(volume + amount));
+        ttl::extend_persistent(&env, &volume_key);
 
         // The token is part of the event payload so the indexer and any other
         // consumer can verify which asset actually settled the payment.
@@ -168,6 +170,7 @@ impl PaymentRouter {
         payment_id: u64,
         amount: i128,
     ) -> Result<i128, Error> {
+        pause::require_not_paused(&env)?;
         caller.require_auth();
         access::require_role(&env, Role::Operator, &caller)?;
         validation::require_positive(amount)?;
@@ -186,6 +189,7 @@ impl PaymentRouter {
         env.storage()
             .persistent()
             .set(&DataKey::Payment(payment_id), &payment);
+        ttl::extend_persistent(&env, &DataKey::Payment(payment_id));
 
         env.events().publish(
             (symbol_short!("refund"), payment_id),
@@ -291,6 +295,27 @@ impl PaymentRouter {
         access::grant(&env, &caller, role, &account)
     }
 
+    /// Revokes `role` from `account`. Caller must hold `Admin`; an admin cannot
+    /// revoke its own `Admin` role (use `transfer_admin` to hand it over).
+    pub fn revoke_role(
+        env: Env,
+        caller: Address,
+        role: Role,
+        account: Address,
+    ) -> Result<(), Error> {
+        access::revoke(&env, &caller, role, &account)
+    }
+
+    /// Atomically moves `Admin` from `caller` to `new_admin`; both must sign.
+    pub fn transfer_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), Error> {
+        access::transfer_admin(&env, &caller, &new_admin)
+    }
+
+    /// The primary administrator recorded by `initialize`/`transfer_admin`.
+    pub fn admin(env: Env) -> Option<Address> {
+        access::admin(&env)
+    }
+
     pub fn has_role(env: Env, role: Role, account: Address) -> bool {
         access::has_role(&env, role, &account)
     }
@@ -305,6 +330,12 @@ impl PaymentRouter {
 
     pub fn is_paused(env: Env) -> bool {
         pause::is_paused(&env)
+    }
+
+    /// Permissionless keep-alive: extends this contract's instance storage and
+    /// code TTL so idle configuration, roles and pause state are not archived.
+    pub fn extend_ttl(env: Env) {
+        ttl::extend_instance(&env);
     }
 }
 
